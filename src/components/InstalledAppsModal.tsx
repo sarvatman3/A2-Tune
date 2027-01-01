@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Gamepad2,
@@ -47,6 +47,13 @@ export function InstalledAppsModal({
 }: InstalledAppsModalProps) {
   const [filter, setFilter] = useState<TabFilter>(initialFilter);
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setFilter(initialFilter);
+      setSearch('');
+    }
+  }, [isOpen, initialFilter]);
 
   const gamesPkgSet = useMemo(
     () => new Set(games.map((g) => g.packageName.toLowerCase())),

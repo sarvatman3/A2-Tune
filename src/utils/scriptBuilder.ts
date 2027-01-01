@@ -36,7 +36,7 @@ export function buildClearNonSystemCacheCommand(
   prefixAdb: boolean,
 ): string {
   const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages].join(' ');
-  const inner = `(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null); SKIP="${skipList}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`;
+  const inner = `SKIP="${skipList}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 999999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`;
   return prefixAdb ? `adb shell '${inner}'` : inner;
 }
 
@@ -69,15 +69,17 @@ export function buildAutoLifecycleCommands(
     `cmd game mode ${profile.androidGameMode} "$ACTIVE_PKG"`,
     `device_config put game_overlay "$ACTIVE_PKG" mode=${profile.androidOverlayMode},downscaleFactor=${scale},fps=${fps}`,
     `cmd power set-fixed-performance-mode-enabled ${profile.fixedPerfMode ? 'true' : 'false'}`,
+    mode === 'monster'
+      ? `settings put global always_finish_activities 1`
+      : '# Balanced/Normal leaves always_finish_activities OFF (normal multitasking)',
     settings.blockNotificationsDnd
       ? `cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1`
       : '# Do Not Disturb notification blocking is OFF',
-    `# Stage 2: Trim internal caches via PackageManager & clear external caches (never pm clear; skips system/active/protected ext.)`,
-    `(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null)`,
+    `# Stage 2 & 3: Force-stop unprotected non-system apps FIRST, then clear external + App Info cache (never bare pm clear)`,
     `SKIP="$ACTIVE_PKG ${protectedList}"`,
-    `for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`,
-    `# Stage 3: Close running non-system background apps (skipping active game, system apps & protected list)`,
-    `for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; done`,
+    `PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac`,
+    `for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done`,
+    `pm trim-caches 999999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`,
     restrictedList
       ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND ignore; am set-standby-bucket "$app" restricted; fi; done`
       : '# No additional non-system apps marked for game-time background lock',
@@ -86,6 +88,7 @@ export function buildAutoLifecycleCommands(
   const deactivateSnippet = [
     `cmd game mode standard "$ACTIVE_PKG"`,
     `cmd power set-fixed-performance-mode-enabled false`,
+    `settings put global always_finish_activities 0`,
     settings.blockNotificationsDnd
       ? `cmd notification set_dnd off 2>/dev/null || settings put global zen_mode 0`
       : '# Do Not Disturb left untouched',
@@ -227,6 +230,17 @@ export function buildApplyCommands(
     });
   }
 
+  if (mode === 'monster') {
+    items.push({
+      id: 'dont-keep-activities',
+      title: "Turn ON Don't keep activities (Monster)",
+      purpose:
+        'Sets always_finish_activities=1 while playing to reclaim background activity RAM immediately (restored to 0 on exit).',
+      command: `${prefix}settings put global always_finish_activities 1`,
+      safeToRevert: true,
+    });
+  }
+
   if (settings.blockNotificationsDnd) {
     items.push({
       id: 'dnd-on',
@@ -293,9 +307,9 @@ export function buildRevertCommands(
     },
     {
       id: 'rev-gpu',
-      title: 'Restore default GPU rendering & overlays',
-      purpose: 'Re-enables standard SurfaceFlinger compositing.',
-      command: `${prefix}settings put global force_gpu_rendering 0\n${prefix}settings put global disable_hw_overlays 0`,
+      title: 'Restore default GPU rendering, overlays & activities',
+      purpose: 'Re-enables standard SurfaceFlinger compositing and multitasking (always_finish_activities=0).',
+      command: `${prefix}settings put global force_gpu_rendering 0\n${prefix}settings put global disable_hw_overlays 0\n${prefix}settings put global always_finish_activities 0`,
       safeToRevert: true,
     },
   ];

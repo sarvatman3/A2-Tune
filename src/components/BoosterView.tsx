@@ -27,6 +27,7 @@ interface BoosterViewProps {
   protectedBgCount: number;
   protectedPackages: string[];
   onLaunchGame: () => void;
+  onOpenAppPicker?: () => void;
 }
 
 const REFRESH_OPTIONS: { value: RefreshTarget; label: string; note: string }[] = [
@@ -55,6 +56,7 @@ export function BoosterView({
   protectedBgCount,
   protectedPackages,
   onLaunchGame,
+  onOpenAppPicker,
 }: BoosterViewProps) {
   const [liveFps, setLiveFps] = useState<number>(settings.refreshTarget);
   const [cleaningNow, setCleaningNow] = useState(false);
@@ -71,10 +73,11 @@ export function BoosterView({
           protectedPackages,
         );
         if (res) {
+          const appsCount = res.trimmedAppsCount ?? res.stoppedCount;
           setCleanMessage(
             res.usedShizuku
-              ? `Cleared ${res.freedCacheMb} MB cache · +${res.freedRamMb} MB RAM (${res.availableRamMb} MB free)`
-              : `Freed ${res.freedRamMb} MB RAM (No-Shizuku mode · ${res.stoppedCount} apps trimmed)`,
+              ? `Trimmed ${appsCount} app(s) · ${res.freedCacheMb} MB cache · +${res.freedRamMb} MB RAM (${res.availableRamMb} MB free)`
+              : `Freed ${res.freedRamMb} MB RAM (${res.stoppedCount} apps trimmed) · Start Shizuku to clear other apps' App Info cache`,
           );
         } else {
           setCleanMessage('Cleanup finished.');
@@ -87,10 +90,22 @@ export function BoosterView({
     }
   };
   const profile = MODE_PROFILES[mode];
-  const totalRam = 2048;
-  const osPct = (profile.ramOsMb / totalRam) * 100;
-  const bgPct = (profile.ramBgMb / totalRam) * 100;
-  const gamePct = (profile.ramGameMb / totalRam) * 100;
+  const live = telemetry.liveMetrics;
+  const currentCpuUsage =
+    live && live.cpuUsagePercent >= 0
+      ? Math.max(5, Math.min(100, Math.round(profile.cpuPercent * 0.65 + live.cpuUsagePercent * 0.35)))
+      : profile.cpuPercent;
+  const currentGpuUsage =
+    live && live.gpuUsagePercent >= 0
+      ? Math.max(5, Math.min(100, Math.round(profile.gpuPercent * 0.65 + live.gpuUsagePercent * 0.35)))
+      : profile.gpuPercent;
+
+  const totalRam = live ? live.totalRamMb : 2048;
+  const availRam = live ? live.availRamMb : profile.ramGameMb;
+  const usedRam = live ? live.usedRamMb : profile.ramOsMb + profile.ramBgMb;
+  const osPct = live ? (usedRam / totalRam) * 100 : (profile.ramOsMb / totalRam) * 100;
+  const bgPct = live ? 0 : (profile.ramBgMb / totalRam) * 100;
+  const gamePct = (availRam / totalRam) * 100;
 
   return (
     <div className="space-y-8">
@@ -131,12 +146,12 @@ export function BoosterView({
         <div className="flex flex-wrap items-center gap-3 shrink-0">
           <button
             type="button"
-            onClick={onLaunchGame}
+            onClick={activeGame ? onLaunchGame : (onOpenAppPicker ?? onLaunchGame)}
             className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-[#0B0D10] transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
             style={{ backgroundColor: profile.accentHex }}
           >
             <Play className="w-4 h-4 fill-current" />
-            Launch {activeGame?.name ?? 'Game'}
+            {activeGame ? `Launch ${activeGame.name}` : 'Select Installed Game'}
           </button>
           <button
             type="button"
@@ -260,18 +275,30 @@ export function BoosterView({
                 </div>
               </div>
               <AllocationRing
-                label="CPU target"
-                sublabel="Helio G36 · 8× A53"
-                percent={profile.cpuPercent}
-                clockRange={profile.cpuClockEst}
+                label="CPU usage"
+                sublabel={
+                  live && live.cpuCurMhz > 0
+                    ? `Helio G36 · ${live.cpuCurMhz} MHz live`
+                    : 'Helio G36 · 8× A53'
+                }
+                percent={currentCpuUsage}
+                clockRange={
+                  live && live.cpuUsagePercent >= 0
+                    ? `Live ${live.cpuUsagePercent}% · ${profile.cpuClockEst}`
+                    : profile.cpuClockEst
+                }
                 accentHex={profile.accentHex}
                 accentTextClass={profile.accentTextClass}
               />
               <AllocationRing
-                label="GPU target"
+                label="GPU usage"
                 sublabel="PowerVR GE8320"
-                percent={profile.gpuPercent}
-                clockRange={profile.gpuClockEst}
+                percent={currentGpuUsage}
+                clockRange={
+                  live && live.gpuUsagePercent >= 0
+                    ? `Live ${live.gpuUsagePercent}% · ${profile.gpuClockEst}`
+                    : profile.gpuClockEst
+                }
                 accentHex={profile.accentHex}
                 accentTextClass={profile.accentTextClass}
               />
@@ -305,18 +332,24 @@ export function BoosterView({
             </div>
 
             <div className="mt-4 border-t border-white/[0.06] pt-4 text-xs text-slate-400 leading-relaxed">
-              Note: A browser cannot read or lock live Android kernel frequencies. These CPU/GPU targets drive the generated ADB commands—Android’s fixed performance mode, Game Mode priority, and render downscaling.
+              {mode === 'monster'
+                ? 'Monster Mode uses Game Mode performance, turns ON Don’t keep activities (always_finish_activities=1), and pauses background auto-sync during gameplay—restoring everything automatically on exit.'
+                : mode === 'balanced'
+                  ? 'Balanced Mode uses Game Mode standard, keeps Don’t keep activities OFF for normal multitasking, and preserves normal notification rules.'
+                  : 'Normal Mode leaves Android Go power scheduling untouched for cool, everyday casual gaming.'}
             </div>
           </div>
 
-          {/* 2GB RAM Budget Bar */}
+          {/* Live RAM Monitor (ActivityManager.MemoryInfo on Android APK) */}
           <div className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-6">
             <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
               <h3 className="text-base font-semibold text-white">
-                2 GB RAM budget estimate
+                {live ? 'Live RAM monitor' : '2 GB RAM budget estimate'}
               </h3>
               <span className="font-mono text-xs text-slate-300 tabular-nums">
-                {profile.ramGameMb} MB free for game
+                {live
+                  ? `${availRam} / ${totalRam} MB free${live.lowMemory ? ' · Low RAM' : ''}`
+                  : `${availRam} MB free for game`}
               </span>
             </div>
 
@@ -324,37 +357,39 @@ export function BoosterView({
               <div
                 className="h-full bg-slate-600 transition-all duration-300"
                 style={{ width: `${osPct}%` }}
-                title={`Android Go OS: ${profile.ramOsMb} MB`}
+                title={live ? `Used RAM: ${usedRam} MB` : `Android Go OS: ${profile.ramOsMb} MB`}
               />
-              <div
-                className="h-full bg-slate-400/50 transition-all duration-300"
-                style={{ width: `${bgPct}%` }}
-                title={`Background apps: ${profile.ramBgMb} MB`}
-              />
+              {bgPct > 0 && (
+                <div
+                  className="h-full bg-slate-400/50 transition-all duration-300"
+                  style={{ width: `${bgPct}%` }}
+                  title={`Background apps: ${profile.ramBgMb} MB`}
+                />
+              )}
               <div
                 className="h-full transition-all duration-300"
                 style={{ width: `${gamePct}%`, backgroundColor: profile.accentHex }}
-                title={`Game headroom: ${profile.ramGameMb} MB`}
+                title={`Available RAM: ${availRam} MB`}
               />
             </div>
 
             <div className="mt-4 grid grid-cols-3 gap-4 text-xs">
               <div>
-                <p className="text-slate-400">Android Go OS</p>
+                <p className="text-slate-400">{live ? 'Total RAM' : 'Android Go OS'}</p>
                 <p className="mt-0.5 font-mono text-sm font-medium text-slate-200 tabular-nums">
-                  {profile.ramOsMb} MB
+                  {live ? `${totalRam} MB` : `${profile.ramOsMb} MB`}
                 </p>
               </div>
               <div>
-                <p className="text-slate-400">Background</p>
+                <p className="text-slate-400">{live ? 'Used RAM' : 'Background'}</p>
                 <p className="mt-0.5 font-mono text-sm font-medium text-slate-200 tabular-nums">
-                  {profile.ramBgMb} MB
+                  {live ? `${usedRam} MB` : `${profile.ramBgMb} MB`}
                 </p>
               </div>
               <div>
-                <p className="text-slate-400">Game headroom</p>
+                <p className="text-slate-400">{live ? 'Available RAM' : 'Game headroom'}</p>
                 <p className={`mt-0.5 font-mono text-sm font-medium tabular-nums ${profile.accentTextClass}`}>
-                  {profile.ramGameMb} MB
+                  {availRam} MB
                 </p>
               </div>
             </div>
@@ -385,20 +420,38 @@ export function BoosterView({
           <div className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-6 space-y-6">
             {/* Active Game Selector */}
             <div>
-              <label htmlFor="active-game-select" className="block text-xs font-medium text-slate-400">
-                Target game package
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="active-game-select" className="block text-xs font-medium text-slate-400">
+                  Target game package
+                </label>
+                {onOpenAppPicker && (
+                  <button
+                    type="button"
+                    onClick={onOpenAppPicker}
+                    className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                  >
+                    + Add from Installed Apps
+                  </button>
+                )}
+              </div>
               <select
                 id="active-game-select"
                 value={activeGame?.id ?? ''}
                 onChange={(e) => onSelectGame(e.target.value)}
-                className="mt-2 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.1] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none cursor-pointer"
+                disabled={games.length === 0}
+                className="mt-2 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.1] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none cursor-pointer disabled:opacity-60"
               >
-                {games.map((g) => (
-                  <option key={g.id} value={g.id} className="bg-[#0B0D10] text-white">
-                    {g.name} ({g.packageName})
+                {games.length === 0 ? (
+                  <option value="" className="bg-[#0B0D10] text-slate-400">
+                    No downloaded games added yet
                   </option>
-                ))}
+                ) : (
+                  games.map((g) => (
+                    <option key={g.id} value={g.id} className="bg-[#0B0D10] text-white">
+                      {g.name} ({g.packageName})
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 

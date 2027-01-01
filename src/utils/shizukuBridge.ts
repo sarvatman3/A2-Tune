@@ -8,9 +8,22 @@ export interface ShizukuStatus {
   usageStatsGranted?: boolean;
   writeSecureGranted?: boolean;
   standaloneReady?: boolean;
+  setupCompleted?: boolean;
   watcherEnabled: boolean;
   watcherRunning: boolean;
   activeGamePackage: string | null;
+}
+
+export interface LiveDeviceMetrics {
+  availRamMb: number;
+  totalRamMb: number;
+  usedRamMb: number;
+  lowMemory: boolean;
+  cpuUsagePercent: number;
+  gpuUsagePercent: number;
+  cpuCurMhz: number;
+  cpuSource: 'proc' | 'cpufreq' | 'profile';
+  gpuSource: 'sysfs' | 'profile';
 }
 
 export interface DetectedThirdPartyApp {
@@ -22,6 +35,7 @@ export interface DetectedThirdPartyApp {
 export interface ClearRamAndCacheResult {
   usedShizuku: boolean;
   stoppedCount: number;
+  trimmedAppsCount?: number;
   freedRamMb: number;
   freedCacheMb: number;
   availableRamMb: number;
@@ -29,6 +43,7 @@ export interface ClearRamAndCacheResult {
 
 interface ShizukuBridgeNativePlugin {
   getStatus(): Promise<ShizukuStatus>;
+  getLiveMetrics(): Promise<LiveDeviceMetrics>;
   requestPermission(): Promise<{ granted: boolean }>;
   grantOverlayViaShizuku(): Promise<{
     overlayGranted: boolean;
@@ -74,6 +89,15 @@ export function isNativeAndroid(): boolean {
 export async function getShizukuStatus(): Promise<ShizukuStatus | null> {
   if (!isNativeAndroid()) return null;
   return ShizukuBridgeNative.getStatus();
+}
+
+export async function getLiveMetricsNative(): Promise<LiveDeviceMetrics | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await ShizukuBridgeNative.getLiveMetrics();
+  } catch {
+    return null;
+  }
 }
 
 export async function requestShizukuPermission(): Promise<boolean> {
@@ -131,7 +155,7 @@ export async function clearNonSystemCacheViaShizuku(
   const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages]
     .filter((p) => /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(p))
     .join(' ');
-  const cmd = `(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null); SKIP="${skipList}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`;
+  const cmd = `SKIP="${skipList}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* "/storage/emulated/0/Android/data/$app/cache/"* "/storage/emulated/0/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 999999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`;
   return runShizukuCommand(cmd);
 }
 

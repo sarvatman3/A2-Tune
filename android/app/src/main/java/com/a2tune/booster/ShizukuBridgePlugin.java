@@ -23,6 +23,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import org.json.JSONArray;
 
+import java.io.BufferedReader;
+import java.io.FileReader;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -41,9 +43,12 @@ public class ShizukuBridgePlugin extends Plugin {
 
     private static final int SHIZUKU_PERMISSION_REQUEST_CODE = 1001;
     private static final Pattern SAFE_PKG = Pattern.compile("^[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+$");
+    private static final String KEY_SHIZUKU_SETUP_DONE = "shizuku_setup_done";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private PluginCall pendingPermissionCall;
+    private long lastCpuTotal = -1L;
+    private long lastCpuIdle = -1L;
 
     private final Shizuku.OnRequestPermissionResultListener permissionResultListener =
             (requestCode, grantResult) -> {
@@ -52,7 +57,11 @@ public class ShizukuBridgePlugin extends Plugin {
                     JSObject res = new JSObject();
                     res.put("granted", granted);
                     if (granted) {
-                        executor.execute(() -> ShizukuHolder.ensureBound(getContext()));
+                        executor.execute(() -> {
+                            Context ctx = getContext();
+                            ShizukuHolder.ensureBound(ctx);
+                            grantPermanentPermissionsInternal(ctx);
+                        });
                     }
                     pendingPermissionCall.resolve(res);
                     pendingPermissionCall = null;
@@ -70,6 +79,30 @@ public class ShizukuBridgePlugin extends Plugin {
         Shizuku.removeRequestPermissionResultListener(permissionResultListener);
         executor.shutdownNow();
         super.handleOnDestroy();
+    }
+
+    private String grantPermanentPermissionsInternal(Context ctx) {
+        String pkg = ctx.getPackageName();
+        String out = ShizukuHolder.exec(
+                ctx,
+                "cmd appops set " + pkg + " SYSTEM_ALERT_WINDOW allow 2>/dev/null; "
+                        + "cmd appops set " + pkg + " GET_USAGE_STATS allow 2>/dev/null; "
+                        + "cmd appops set " + pkg + " RUN_IN_BACKGROUND allow 2>/dev/null; "
+                        + "cmd appops set " + pkg + " RUN_ANY_IN_BACKGROUND allow 2>/dev/null; "
+                        + "pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS 2>/dev/null; "
+                        + "pm grant " + pkg + " android.permission.POST_NOTIFICATIONS 2>/dev/null; "
+                        + "pm grant " + pkg + " android.permission.PACKAGE_USAGE_STATS 2>/dev/null; "
+                        + "cmd notification allow_dnd " + pkg + " 2>/dev/null; "
+                        + "dumpsys deviceidle whitelist +" + pkg + " 2>/dev/null; "
+                        + "am set-standby-bucket " + pkg + " active 2>/dev/null"
+        );
+        if (isOverlayAllowed(ctx) && isUsageStatsAllowed(ctx)) {
+            ctx.getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_SHIZUKU_SETUP_DONE, true)
+                    .apply();
+        }
+        return out;
     }
 
     private boolean isOverlayAllowed(Context ctx) {
@@ -122,6 +155,11 @@ public class ShizukuBridgePlugin extends Plugin {
                 == PackageManager.PERMISSION_GRANTED;
         SharedPreferences prefs = ctx.getSharedPreferences(
                 GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
+        boolean setupDone = prefs.getBoolean(KEY_SHIZUKU_SETUP_DONE, false);
+
+        if (granted && !setupDone) {
+            executor.execute(() -> grantPermanentPermissionsInternal(ctx));
+        }
 
         res.put("shizukuAvailable", available);
         res.put("shizukuGranted", granted);
@@ -129,10 +167,137 @@ public class ShizukuBridgePlugin extends Plugin {
         res.put("usageStatsGranted", usageAllowed);
         res.put("writeSecureGranted", writeSecureAllowed);
         res.put("standaloneReady", overlayAllowed && usageAllowed);
+        res.put("setupCompleted", setupDone || (overlayAllowed && usageAllowed && writeSecureAllowed));
         res.put("watcherEnabled", prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false));
         res.put("watcherRunning", GameWatcherService.isServiceRunning());
         res.put("activeGamePackage", GameWatcherService.getCurrentActiveGamePkg());
         call.resolve(res);
+    }
+
+    @PluginMethod
+    public void getLiveMetrics(PluginCall call) {
+        Context ctx = getContext();
+        ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+        long totalRamMb = 2048L;
+        long availRamMb = 0L;
+        boolean lowMemory = false;
+        if (am != null) {
+            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            totalRamMb = Math.max(1L, mi.totalMem / (1024L * 1024L));
+            availRamMb = Math.max(0L, mi.availMem / (1024L * 1024L));
+            lowMemory = mi.lowMemory;
+        }
+        long usedRamMb = Math.max(0L, totalRamMb - availRamMb);
+
+        int cpuPercent = -1;
+        String cpuSource = "profile";
+        int cpuCurMhz = readFirstIntFile(
+                "/sys/devices/system/cpu/cpu4/cpufreq/scaling_cur_freq",
+                "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"
+        ) / 1000;
+
+        int procCpu = readProcStatDelta();
+        if (procCpu >= 0) {
+            cpuPercent = procCpu;
+            cpuSource = "proc";
+        } else {
+            int freqPct = readCpuFreqPercent();
+            if (freqPct >= 0) {
+                cpuPercent = freqPct;
+                cpuSource = "cpufreq";
+            }
+        }
+
+        int gpuPercent = readGpuUsagePercent();
+        String gpuSource = gpuPercent >= 0 ? "sysfs" : "profile";
+
+        JSObject res = new JSObject();
+        res.put("availRamMb", availRamMb);
+        res.put("totalRamMb", totalRamMb);
+        res.put("usedRamMb", usedRamMb);
+        res.put("lowMemory", lowMemory);
+        res.put("cpuUsagePercent", cpuPercent);
+        res.put("gpuUsagePercent", gpuPercent);
+        res.put("cpuCurMhz", cpuCurMhz > 0 ? cpuCurMhz : -1);
+        res.put("cpuSource", cpuSource);
+        res.put("gpuSource", gpuSource);
+        call.resolve(res);
+    }
+
+    private int readProcStatDelta() {
+        try (BufferedReader br = new BufferedReader(new FileReader("/proc/stat"))) {
+            String line = br.readLine();
+            if (line != null && line.startsWith("cpu ")) {
+                String[] toks = line.trim().split("\\s+");
+                if (toks.length >= 5) {
+                    long user = Long.parseLong(toks[1]);
+                    long nice = Long.parseLong(toks[2]);
+                    long sys = Long.parseLong(toks[3]);
+                    long idle = Long.parseLong(toks[4]);
+                    long iowait = toks.length > 5 ? Long.parseLong(toks[5]) : 0L;
+                    long irq = toks.length > 6 ? Long.parseLong(toks[6]) : 0L;
+                    long softirq = toks.length > 7 ? Long.parseLong(toks[7]) : 0L;
+                    long total = user + nice + sys + idle + iowait + irq + softirq;
+                    long idleAll = idle + iowait;
+                    if (lastCpuTotal > 0 && total > lastCpuTotal) {
+                        long totalDiff = total - lastCpuTotal;
+                        long idleDiff = Math.max(0L, idleAll - lastCpuIdle);
+                        lastCpuTotal = total;
+                        lastCpuIdle = idleAll;
+                        return (int) Math.max(0, Math.min(100, Math.round(((totalDiff - idleDiff) * 100.0) / totalDiff)));
+                    }
+                    lastCpuTotal = total;
+                    lastCpuIdle = idleAll;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
+    private int readCpuFreqPercent() {
+        int cur = readFirstIntFile(
+                "/sys/devices/system/cpu/cpu4/cpufreq/scaling_cur_freq",
+                "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"
+        );
+        int max = readFirstIntFile(
+                "/sys/devices/system/cpu/cpu4/cpufreq/cpuinfo_max_freq",
+                "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"
+        );
+        if (cur > 0 && max > 0) {
+            return Math.max(5, Math.min(100, Math.round((cur * 100f) / max)));
+        }
+        return -1;
+    }
+
+    private int readGpuUsagePercent() {
+        int raw = readFirstIntFile(
+                "/sys/module/ged/parameters/gpu_busy",
+                "/sys/kernel/ged/hal/gpu_utilization",
+                "/proc/mali/utilization",
+                "/sys/class/misc/mali0/device/utilization"
+        );
+        if (raw >= 0 && raw <= 100) {
+            return raw;
+        }
+        return -1;
+    }
+
+    private int readFirstIntFile(String... paths) {
+        for (String path : paths) {
+            try (BufferedReader br = new BufferedReader(new FileReader(path))) {
+                String line = br.readLine();
+                if (line != null) {
+                    String digits = line.trim().replaceAll("[^0-9].*$", "");
+                    if (!digits.isEmpty()) {
+                        return Integer.parseInt(digits);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return -1;
     }
 
     @PluginMethod
@@ -144,7 +309,11 @@ public class ShizukuBridgePlugin extends Plugin {
         if (ShizukuHolder.hasPermission()) {
             JSObject res = new JSObject();
             res.put("granted", true);
-            executor.execute(() -> ShizukuHolder.ensureBound(getContext()));
+            executor.execute(() -> {
+                Context ctx = getContext();
+                ShizukuHolder.ensureBound(ctx);
+                grantPermanentPermissionsInternal(ctx);
+            });
             call.resolve(res);
             return;
         }
@@ -164,20 +333,7 @@ public class ShizukuBridgePlugin extends Plugin {
         }
         executor.execute(() -> {
             Context ctx = getContext();
-            String pkg = ctx.getPackageName();
-            String out = ShizukuHolder.exec(
-                    ctx,
-                    "cmd appops set " + pkg + " SYSTEM_ALERT_WINDOW allow 2>/dev/null; "
-                            + "cmd appops set " + pkg + " GET_USAGE_STATS allow 2>/dev/null; "
-                            + "cmd appops set " + pkg + " RUN_IN_BACKGROUND allow 2>/dev/null; "
-                            + "cmd appops set " + pkg + " RUN_ANY_IN_BACKGROUND allow 2>/dev/null; "
-                            + "pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS 2>/dev/null; "
-                            + "pm grant " + pkg + " android.permission.POST_NOTIFICATIONS 2>/dev/null; "
-                            + "pm grant " + pkg + " android.permission.PACKAGE_USAGE_STATS 2>/dev/null; "
-                            + "cmd notification allow_dnd " + pkg + " 2>/dev/null; "
-                            + "dumpsys deviceidle whitelist +" + pkg + " 2>/dev/null; "
-                            + "am set-standby-bucket " + pkg + " active 2>/dev/null"
-            );
+            String out = grantPermanentPermissionsInternal(ctx);
             boolean overlayAllowed = isOverlayAllowed(ctx);
             boolean usageAllowed = isUsageStatsAllowed(ctx);
             boolean writeSecureAllowed = ctx.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
@@ -187,6 +343,7 @@ public class ShizukuBridgePlugin extends Plugin {
             res.put("usageStatsGranted", usageAllowed);
             res.put("writeSecureGranted", writeSecureAllowed);
             res.put("standaloneReady", overlayAllowed && usageAllowed);
+            res.put("setupCompleted", overlayAllowed && usageAllowed && writeSecureAllowed);
             res.put("output", out);
             call.resolve(res);
         });
@@ -257,13 +414,11 @@ public class ShizukuBridgePlugin extends Plugin {
             } catch (Exception ignored) {
             }
 
+            List<String> targets = new ArrayList<>();
             int stoppedCount = 0;
-            StringBuilder shizukuCmd = new StringBuilder();
-            if (usedShizuku) {
-                shizukuCmd.append("(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null); ");
-            }
             for (String pkg : thirdParty) {
-                if (skip.contains(pkg)) continue;
+                if (skip.contains(pkg) || !SAFE_PKG.matcher(pkg).matches()) continue;
+                targets.add(pkg);
                 if (am != null) {
                     try {
                         am.killBackgroundProcesses(pkg);
@@ -271,16 +426,45 @@ public class ShizukuBridgePlugin extends Plugin {
                     } catch (Exception ignored) {
                     }
                 }
-                if (usedShizuku) {
-                    shizukuCmd.append("rm -rf \"/sdcard/Android/data/").append(pkg).append("/cache/\"* 2>/dev/null; ");
-                    shizukuCmd.append("am force-stop ").append(pkg).append(" 2>/dev/null; ");
-                }
             }
-            if (usedShizuku && shizukuCmd.length() > 0) {
-                ShizukuHolder.exec(ctx, shizukuCmd.toString());
-            }
+            System.gc();
             try {
-                Thread.sleep(220L);
+                if (ctx.getCacheDir() != null) deleteDirRecursively(ctx.getCacheDir());
+                if (ctx.getExternalCacheDir() != null) deleteDirRecursively(ctx.getExternalCacheDir());
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && ctx.getCodeCacheDir() != null) {
+                    deleteDirRecursively(ctx.getCodeCacheDir());
+                }
+            } catch (Exception ignored) {
+            }
+
+            if (usedShizuku) {
+                StringBuilder targetList = new StringBuilder();
+                for (String pkg : targets) {
+                    if (targetList.length() > 0) targetList.append(' ');
+                    targetList.append(pkg);
+                }
+                StringBuilder sh = new StringBuilder();
+                sh.append("PM_HELP=$(pm help 2>&1); ");
+                sh.append("HAS_CACHE_ONLY=0; case \"$PM_HELP\" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; ");
+                if (targetList.length() > 0) {
+                    sh.append("for app in ").append(targetList).append("; do ");
+                    sh.append("am force-stop \"$app\" 2>/dev/null; ");
+                    sh.append("rm -rf \"/sdcard/Android/data/$app/cache/\"* \"/sdcard/Android/data/$app/code_cache/\"* ");
+                    sh.append("\"/storage/emulated/0/Android/data/$app/cache/\"* \"/storage/emulated/0/Android/data/$app/code_cache/\"* 2>/dev/null; ");
+                    sh.append("if [ \"$HAS_CACHE_ONLY\" = \"1\" ]; then ");
+                    sh.append("(pm clear --cache-only --user 0 \"$app\" 2>/dev/null || pm clear --cache-only \"$app\" 2>/dev/null); ");
+                    sh.append("fi; ");
+                    sh.append("done; ");
+                }
+                sh.append("pm trim-caches 999999999999999 2>/dev/null; ");
+                sh.append("pm trim-caches 999G 2>/dev/null; ");
+                sh.append("cmd package trim-caches 999999999999999 2>/dev/null; ");
+                sh.append("cmd package trim-caches 999G 2>/dev/null");
+                ShizukuHolder.exec(ctx, sh.toString());
+            }
+
+            try {
+                Thread.sleep(240L);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
@@ -300,11 +484,24 @@ public class ShizukuBridgePlugin extends Plugin {
             JSObject res = new JSObject();
             res.put("usedShizuku", usedShizuku);
             res.put("stoppedCount", stoppedCount);
+            res.put("trimmedAppsCount", targets.size());
             res.put("freedRamMb", Math.max(0L, (afterRam - beforeRam) / (1024L * 1024L)));
             res.put("freedCacheMb", Math.max(0L, (afterData - beforeData) / (1024L * 1024L)));
             res.put("availableRamMb", afterRam / (1024L * 1024L));
             call.resolve(res);
         });
+    }
+
+    private void deleteDirRecursively(java.io.File dir) {
+        java.io.File[] files = dir.listFiles();
+        if (files == null) return;
+        for (java.io.File f : files) {
+            if (f.isDirectory()) {
+                deleteDirRecursively(f);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        }
     }
 
     @PluginMethod

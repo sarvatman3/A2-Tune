@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Check, Copy, Gamepad2, Gauge, Layers, Terminal } from 'lucide-react';
 import { ActiveTab, BackgroundAppEntry, BoostModeId, GameEntry, TunerSettings } from './types';
-import { INITIAL_BACKGROUND_APPS, INITIAL_GAMES, MODE_PROFILES } from './data/profiles';
+import {
+  INITIAL_BACKGROUND_APPS,
+  INITIAL_GAMES,
+  LEGACY_PRESET_GAME_IDS,
+  MODE_PROFILES,
+} from './data/profiles';
 import { buildApplyCommands, formatShellScript } from './utils/scriptBuilder';
 import { BoosterView } from './components/BoosterView';
 import { GamesView } from './components/GamesView';
@@ -33,6 +38,7 @@ interface PersistedState {
   games: GameEntry[];
   bgApps: BackgroundAppEntry[];
   settings: TunerSettings;
+  presetsCleanedV2?: boolean;
 }
 
 function getDefaultSettings(mode: BoostModeId): TunerSettings {
@@ -70,6 +76,7 @@ function preserveUserPrefs(prev: TunerSettings): Partial<TunerSettings> {
 }
 
 function loadPersistedState(): PersistedState {
+  const legacyPresetSet = new Set(LEGACY_PRESET_GAME_IDS);
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -78,7 +85,10 @@ function loadPersistedState(): PersistedState {
         parsed.mode === 'normal' || parsed.mode === 'balanced' || parsed.mode === 'monster'
           ? parsed.mode
           : 'balanced';
-      const games = Array.isArray(parsed.games) && parsed.games.length > 0 ? parsed.games : INITIAL_GAMES;
+      const rawGames = Array.isArray(parsed.games) ? parsed.games : INITIAL_GAMES;
+      const games = parsed.presetsCleanedV2
+        ? rawGames
+        : rawGames.filter((g) => !legacyPresetSet.has(g.id));
       const bgApps: BackgroundAppEntry[] =
         Array.isArray(parsed.bgApps) && parsed.bgApps.length > 0
           ? parsed.bgApps.map((a) => ({
@@ -90,12 +100,12 @@ function loadPersistedState(): PersistedState {
       const activeGameId =
         typeof parsed.activeGameId === 'string' && games.some((g) => g.id === parsed.activeGameId)
           ? parsed.activeGameId
-          : games[0].id;
+          : (games[0]?.id ?? '');
       const settings: TunerSettings = {
         ...getDefaultSettings(mode),
         ...(parsed.settings ?? {}),
       };
-      return { mode, activeGameId, games, bgApps, settings };
+      return { mode, activeGameId, games, bgApps, settings, presetsCleanedV2: true };
     }
   } catch {
     // Fall back to defaults if localStorage is unavailable or corrupt
@@ -103,10 +113,11 @@ function loadPersistedState(): PersistedState {
 
   return {
     mode: 'balanced',
-    activeGameId: INITIAL_GAMES[0].id,
+    activeGameId: INITIAL_GAMES[0]?.id ?? '',
     games: INITIAL_GAMES,
     bgApps: INITIAL_BACKGROUND_APPS,
     settings: getDefaultSettings('balanced'),
+    presetsCleanedV2: true,
   };
 }
 
@@ -170,7 +181,14 @@ export default function App() {
 
   useEffect(() => {
     try {
-      const payload: PersistedState = { mode, activeGameId, games, bgApps, settings };
+      const payload: PersistedState = {
+        mode,
+        activeGameId,
+        games,
+        bgApps,
+        settings,
+        presetsCleanedV2: true,
+      };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore quota errors
@@ -268,10 +286,33 @@ export default function App() {
     ]);
   };
 
+  const filterGamesToDownloaded = (detected: DetectedThirdPartyApp[]) => {
+    if (!isNativeAndroid() || detected.length === 0) return;
+    const detectedPkgSet = new Set(detected.map((d) => d.packageName.toLowerCase()));
+    setGames((prev) => {
+      const installedOnly = prev.filter((g) => detectedPkgSet.has(g.packageName.toLowerCase()));
+      if (installedOnly.length === prev.length) return prev;
+      return installedOnly;
+    });
+  };
+
+  useEffect(() => {
+    if (games.length === 0 && activeGameId !== '') {
+      setActiveGameId('');
+    } else if (games.length > 0 && !games.some((g) => g.id === activeGameId)) {
+      setActiveGameId(games[0].id);
+    }
+  }, [games, activeGameId]);
+
   const handleMergeDetectedApps = (detected: DetectedThirdPartyApp[]) => {
+    const detectedPkgSet = new Set(detected.map((d) => d.packageName.toLowerCase()));
     setBgApps((prev) => {
-      const byPkg = new Map(prev.map((item) => [item.packageName.toLowerCase(), item]));
-      const updated = prev.map((item) => {
+      const baseList =
+        isNativeAndroid() && detected.length > 0
+          ? prev.filter((item) => detectedPkgSet.has(item.packageName.toLowerCase()))
+          : prev;
+      const byPkg = new Map(baseList.map((item) => [item.packageName.toLowerCase(), item]));
+      const updated = baseList.map((item) => {
         const found = detected.find(
           (d) => d.packageName.toLowerCase() === item.packageName.toLowerCase(),
         );
@@ -314,6 +355,7 @@ export default function App() {
       if (mounted && Array.isArray(detected) && detected.length > 0) {
         setInstalledApps(detected);
         handleMergeDetectedApps(detected);
+        filterGamesToDownloaded(detected);
       }
     });
     return () => {
@@ -406,6 +448,7 @@ export default function App() {
       const detected = await listThirdPartyAppsViaShizuku();
       setInstalledApps(detected);
       handleMergeDetectedApps(detected);
+      filterGamesToDownloaded(detected);
     } finally {
       setIsScanningApps(false);
     }
@@ -417,6 +460,7 @@ export default function App() {
     setSettings((prev) => ({
       ...nextSettings,
       ...preserveUserPrefs(prev),
+      blockNotificationsDnd: nextMode === 'monster' ? prev.blockNotificationsDnd : false,
     }));
     if (activeGame) {
       setGames((prev) =>
@@ -458,7 +502,10 @@ export default function App() {
 
   const handleLaunchGame = (gameToLaunch?: GameEntry) => {
     const target = gameToLaunch ?? activeGame;
-    if (!target) return;
+    if (!target) {
+      handleOpenAppPicker('all');
+      return;
+    }
     setExitNotice(null);
     setActiveGameId(target.id);
     setMode(target.selectedMode);
@@ -488,10 +535,11 @@ export default function App() {
       }),
     );
     if (isNativeAndroid()) {
-      if (settings.blockNotificationsDnd) {
-        void setDoNotDisturbViaShizuku(true);
-      }
-      if (settings.autoBoostOnLaunch) {
+      void setNativeWatcherEnabled(true);
+      if (!settings.autoBoostOnLaunch) {
+        if (settings.blockNotificationsDnd) {
+          void setDoNotDisturbViaShizuku(true);
+        }
         if (settings.clearRamOnBoost) {
           void clearRamAndCacheNative(target.packageName, protectedPackages);
         } else {
@@ -499,7 +547,6 @@ export default function App() {
           void closeBackgroundAppsViaShizuku(target.packageName, protectedPackages);
         }
       }
-      void setNativeWatcherEnabled(true);
       void launchNativeApp(target.packageName).then((launched) => {
         if (!launched) {
           setExitNotice(
@@ -585,10 +632,10 @@ export default function App() {
   const handleRemoveGame = (id: string) => {
     setGames((prev) => {
       const remaining = prev.filter((g) => g.id !== id);
-      if (id === activeGameId && remaining.length > 0) {
-        setActiveGameId(remaining[0].id);
+      if (id === activeGameId) {
+        setActiveGameId(remaining[0]?.id ?? '');
       }
-      return remaining.length > 0 ? remaining : prev;
+      return remaining;
     });
   };
 
@@ -715,6 +762,7 @@ export default function App() {
             protectedBgCount={protectedPackages.length}
             protectedPackages={protectedPackages}
             onLaunchGame={() => handleLaunchGame()}
+            onOpenAppPicker={() => handleOpenAppPicker('all')}
           />
         )}
 

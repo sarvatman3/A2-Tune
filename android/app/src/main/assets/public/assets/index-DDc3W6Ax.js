@@ -11925,8 +11925,8 @@ var MODE_PROFILES = {
 	balanced: {
 		id: "balanced",
 		label: "Balanced",
-		tagline: "Half CPU & GPU target",
-		summary: "Targets roughly 50% CPU and GPU headroom with a slight render downscale for smoother frame pacing. Use Background Apps when you want to stop social media apps.",
+		tagline: "Standard mode · 50% target",
+		summary: "Runs Android Game Mode Standard with normal multitasking (Don’t keep activities OFF) and normal notification rules, targeting ~50% CPU/GPU headroom.",
 		cpuPercent: 50,
 		gpuPercent: 50,
 		cpuClockEst: "1.2 – 1.7 GHz",
@@ -11957,8 +11957,8 @@ var MODE_PROFILES = {
 	monster: {
 		id: "monster",
 		label: "Monster",
-		tagline: "90% CPU & GPU target",
-		summary: "Lifts thermal throttling caps via fixed performance mode, disables slow eMMC swap, and drops render scale for 90% CPU/GPU headroom. Stop running third-party apps manually in Background Apps.",
+		tagline: "90% Boost · Auto-restore on exit",
+		summary: "Runs Game Mode Performance, lifts throttling, turns ON Don’t keep activities (always_finish_activities=1), and pauses background auto-sync while playing—restoring both automatically on exit.",
 		cpuPercent: 90,
 		gpuPercent: 90,
 		cpuClockEst: "1.8 – 2.2 GHz",
@@ -12084,104 +12084,17 @@ var MODE_ORDER = [
 	"balanced",
 	"monster"
 ];
-var INITIAL_GAMES = [
-	{
-		id: "free-fire-max",
-		name: "Free Fire MAX",
-		packageName: "com.dts.freefiremax",
-		genre: "Battle Royale",
-		recommendedMode: "monster",
-		selectedMode: "monster",
-		downscaleFactor: .7,
-		targetFps: 60,
-		orientation: "landscape",
-		notes: "0.70× scale cuts pixel load by 51% on PowerVR GE8320."
-	},
-	{
-		id: "free-fire-india",
-		name: "Free Fire India",
-		packageName: "com.garena.game.ffi",
-		genre: "Battle Royale",
-		recommendedMode: "monster",
-		selectedMode: "monster",
-		downscaleFactor: .7,
-		targetFps: 60,
-		orientation: "landscape",
-		notes: "Official Free Fire India edition tuned for Helio G36."
-	},
-	{
-		id: "free-fire",
-		name: "Free Fire",
-		packageName: "com.dts.freefireth",
-		genre: "Battle Royale",
-		recommendedMode: "monster",
-		selectedMode: "monster",
-		downscaleFactor: .7,
-		targetFps: 60,
-		orientation: "landscape",
-		notes: "0.70× scale cuts pixel load by 51% on PowerVR GE8320."
-	},
-	{
-		id: "bgmi",
-		name: "BGMI / PUBG Mobile",
-		packageName: "com.pubg.imobile",
-		genre: "Battle Royale",
-		recommendedMode: "monster",
-		selectedMode: "monster",
-		downscaleFactor: .65,
-		targetFps: 45,
-		orientation: "landscape",
-		notes: "Very tight on 2 GB RAM; kill background apps before launch."
-	},
-	{
-		id: "codm",
-		name: "Call of Duty: Mobile",
-		packageName: "com.activision.callofduty.shooter",
-		genre: "FPS",
-		recommendedMode: "monster",
-		selectedMode: "monster",
-		downscaleFactor: .65,
-		targetFps: 45,
-		orientation: "landscape",
-		notes: "45 FPS cap keeps Helio G36 frame pacing steadier than unlocked 60."
-	},
-	{
-		id: "roblox",
-		name: "Roblox",
-		packageName: "com.roblox.client",
-		genre: "Sandbox",
-		recommendedMode: "balanced",
-		selectedMode: "balanced",
-		downscaleFactor: .8,
-		targetFps: 60,
-		orientation: "landscape",
-		notes: "Balanced keeps thermals down across lighter community maps."
-	},
-	{
-		id: "clash-royale",
-		name: "Clash Royale",
-		packageName: "com.supercell.clashroyale",
-		genre: "Strategy",
-		recommendedMode: "normal",
-		selectedMode: "normal",
-		downscaleFactor: 1,
-		targetFps: 60,
-		orientation: "portrait",
-		notes: "Runs smoothly at full 720×1600 native resolution in Normal mode."
-	},
-	{
-		id: "minecraft",
-		name: "Minecraft",
-		packageName: "com.mojang.minecraftpe",
-		genre: "Sandbox",
-		recommendedMode: "balanced",
-		selectedMode: "balanced",
-		downscaleFactor: .85,
-		targetFps: 60,
-		orientation: "landscape",
-		notes: "Disabling Memory Extension prevents chunk-loading stutters on eMMC."
-	}
+var LEGACY_PRESET_GAME_IDS = [
+	"free-fire-max",
+	"free-fire-india",
+	"free-fire",
+	"bgmi",
+	"codm",
+	"roblox",
+	"clash-royale",
+	"minecraft"
 ];
+var INITIAL_GAMES = [];
 var VIVO_ANALYSIS_ITEMS = [
 	{
 		component: "Monster Mode",
@@ -12246,11 +12159,11 @@ function buildRestoreNonSystemCommand(prefixAdb) {
 	return prefixAdb ? `adb shell '${inner}'` : inner;
 }
 function buildClearNonSystemCacheCommand(activeGamePkg, protectedPackages, prefixAdb) {
-	const inner = `(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null); SKIP="${[
+	const inner = `SKIP="${[
 		activeGamePkg,
 		"com.a2tune.booster",
 		...protectedPackages
-	].join(" ")}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`;
+	].join(" ")}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 999999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`;
 	return prefixAdb ? `adb shell '${inner}'` : inner;
 }
 function buildCloseRunningBgExceptProtectedCommand(activeGamePkg, protectedPackages, prefixAdb) {
@@ -12285,13 +12198,13 @@ while true; do
 		`cmd game mode ${profile.androidGameMode} "$ACTIVE_PKG"`,
 		`device_config put game_overlay "$ACTIVE_PKG" mode=${profile.androidOverlayMode},downscaleFactor=${scale},fps=${fps}`,
 		`cmd power set-fixed-performance-mode-enabled ${profile.fixedPerfMode ? "true" : "false"}`,
+		mode === "monster" ? `settings put global always_finish_activities 1` : "# Balanced/Normal leaves always_finish_activities OFF (normal multitasking)",
 		settings.blockNotificationsDnd ? `cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1` : "# Do Not Disturb notification blocking is OFF",
-		`# Stage 2: Trim internal caches via PackageManager & clear external caches (never pm clear; skips system/active/protected ext.)`,
-		`(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null)`,
+		`# Stage 2 & 3: Force-stop unprotected non-system apps FIRST, then clear external + App Info cache (never bare pm clear)`,
 		`SKIP="$ACTIVE_PKG ${protectedList}"`,
-		`for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`,
-		`# Stage 3: Close running non-system background apps (skipping active game, system apps & protected list)`,
-		`for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; done`,
+		`PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac`,
+		`for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done`,
+		`pm trim-caches 999999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`,
 		restrictedList ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND ignore; am set-standby-bucket "$app" restricted; fi; done` : "# No additional non-system apps marked for game-time background lock"
 	].join("\n    ")}
   elif [ "$IS_GAME" = "0" ] && [ -n "$ACTIVE_PKG" ]; then
@@ -12299,6 +12212,7 @@ while true; do
     ${[
 		`cmd game mode standard "$ACTIVE_PKG"`,
 		`cmd power set-fixed-performance-mode-enabled false`,
+		`settings put global always_finish_activities 0`,
 		settings.blockNotificationsDnd ? `cmd notification set_dnd off 2>/dev/null || settings put global zen_mode 0` : "# Do Not Disturb left untouched",
 		restrictedList ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND allow; am set-standby-bucket "$app" active; fi; done` : "# No restricted apps to restore"
 	].join("\n    ")}
@@ -12386,6 +12300,13 @@ function buildApplyCommands(mode, game, settings, prefixAdb, restrictedPackages 
 		requiresReboot: true,
 		safeToRevert: true
 	});
+	if (mode === "monster") items.push({
+		id: "dont-keep-activities",
+		title: "Turn ON Don't keep activities (Monster)",
+		purpose: "Sets always_finish_activities=1 while playing to reclaim background activity RAM immediately (restored to 0 on exit).",
+		command: `${prefix}settings put global always_finish_activities 1`,
+		safeToRevert: true
+	});
 	if (settings.blockNotificationsDnd) items.push({
 		id: "dnd-on",
 		title: "Block notifications (Do Not Disturb ON)",
@@ -12436,9 +12357,9 @@ function buildRevertCommands(game, prefixAdb, restrictedPackages = []) {
 		},
 		{
 			id: "rev-gpu",
-			title: "Restore default GPU rendering & overlays",
-			purpose: "Re-enables standard SurfaceFlinger compositing.",
-			command: `${prefix}settings put global force_gpu_rendering 0\n${prefix}settings put global disable_hw_overlays 0`,
+			title: "Restore default GPU rendering, overlays & activities",
+			purpose: "Re-enables standard SurfaceFlinger compositing and multitasking (always_finish_activities=0).",
+			command: `${prefix}settings put global force_gpu_rendering 0\n${prefix}settings put global disable_hw_overlays 0\n${prefix}settings put global always_finish_activities 0`,
 			safeToRevert: true
 		}
 	];
@@ -12461,51 +12382,6 @@ function formatShellScript(title, commands, prefixAdb) {
 }
 function getResolutionString(scale) {
 	return `${Math.round(720 * scale)} × ${Math.round(1600 * scale)}`;
-}
-// src/utils/useDeviceTelemetry.ts
-function formatCurrentTime() {
-	return (/* @__PURE__ */ new Date()).toLocaleTimeString([], {
-		hour: "2-digit",
-		minute: "2-digit"
-	});
-}
-function useDeviceTelemetry() {
-	const [timeLabel, setTimeLabel] = import_react.useState(() => formatCurrentTime());
-	const [batteryPercent, setBatteryPercent] = import_react.useState(null);
-	const [batteryCharging, setBatteryCharging] = import_react.useState(false);
-	import_react.useEffect(() => {
-		const updateClock = () => setTimeLabel(formatCurrentTime());
-		updateClock();
-		const timer = window.setInterval(updateClock, 1e4);
-		let batteryObj = null;
-		let active = true;
-		const handleBatteryChange = () => {
-			if (!active || !batteryObj) return;
-			setBatteryPercent(Math.round(batteryObj.level * 100));
-			setBatteryCharging(Boolean(batteryObj.charging));
-		};
-		const nav = navigator;
-		if (typeof nav.getBattery === "function") nav.getBattery().then((bat) => {
-			if (!active) return;
-			batteryObj = bat;
-			handleBatteryChange();
-			bat.addEventListener("levelchange", handleBatteryChange);
-			bat.addEventListener("chargingchange", handleBatteryChange);
-		}).catch(() => {});
-		return () => {
-			active = false;
-			window.clearInterval(timer);
-			if (batteryObj) {
-				batteryObj.removeEventListener("levelchange", handleBatteryChange);
-				batteryObj.removeEventListener("chargingchange", handleBatteryChange);
-			}
-		};
-	}, []);
-	return {
-		timeLabel,
-		batteryPercent,
-		batteryCharging
-	};
 }
 // node_modules/@capacitor/core/dist/index.js
 /*! Capacitor: https://capacitorjs.com/ - MIT License */
@@ -12964,6 +12840,14 @@ async function getShizukuStatus() {
 	if (!isNativeAndroid()) return null;
 	return ShizukuBridgeNative.getStatus();
 }
+async function getLiveMetricsNative() {
+	if (!isNativeAndroid()) return null;
+	try {
+		return await ShizukuBridgeNative.getLiveMetrics();
+	} catch {
+		return null;
+	}
+}
 async function requestShizukuPermission() {
 	if (!isNativeAndroid()) return false;
 	return (await ShizukuBridgeNative.requestPermission()).granted;
@@ -12997,11 +12881,11 @@ async function setDoNotDisturbViaShizuku(enabled) {
 	return runShizukuCommand(enabled ? "cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1" : "cmd notification set_dnd off 2>/dev/null || settings put global zen_mode 0");
 }
 async function clearNonSystemCacheViaShizuku(activeGamePkg, protectedPackages) {
-	return runShizukuCommand(`(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null); SKIP="${[
+	return runShizukuCommand(`SKIP="${[
 		activeGamePkg,
 		"com.a2tune.booster",
 		...protectedPackages
-	].filter((p) => /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(p)).join(" ")}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`);
+	].filter((p) => /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(p)).join(" ")}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* "/storage/emulated/0/Android/data/$app/cache/"* "/storage/emulated/0/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 999999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`);
 }
 async function closeBackgroundAppsViaShizuku(activeGamePkg, protectedPackages) {
 	return runShizukuCommand(`SKIP="${[
@@ -13119,6 +13003,64 @@ async function launchNativeApp(packageName) {
 	} catch {
 		return false;
 	}
+}
+// src/utils/useDeviceTelemetry.ts
+function formatCurrentTime() {
+	return (/* @__PURE__ */ new Date()).toLocaleTimeString([], {
+		hour: "2-digit",
+		minute: "2-digit"
+	});
+}
+function useDeviceTelemetry() {
+	const [timeLabel, setTimeLabel] = import_react.useState(() => formatCurrentTime());
+	const [batteryPercent, setBatteryPercent] = import_react.useState(null);
+	const [batteryCharging, setBatteryCharging] = import_react.useState(false);
+	const [liveMetrics, setLiveMetrics] = import_react.useState(null);
+	import_react.useEffect(() => {
+		const updateClock = () => setTimeLabel(formatCurrentTime());
+		updateClock();
+		const timer = window.setInterval(updateClock, 1e4);
+		let batteryObj = null;
+		let active = true;
+		const handleBatteryChange = () => {
+			if (!active || !batteryObj) return;
+			setBatteryPercent(Math.round(batteryObj.level * 100));
+			setBatteryCharging(Boolean(batteryObj.charging));
+		};
+		const nav = navigator;
+		if (typeof nav.getBattery === "function") nav.getBattery().then((bat) => {
+			if (!active) return;
+			batteryObj = bat;
+			handleBatteryChange();
+			bat.addEventListener("levelchange", handleBatteryChange);
+			bat.addEventListener("chargingchange", handleBatteryChange);
+		}).catch(() => {});
+		let metricsTimer = null;
+		if (isNativeAndroid()) {
+			const pollMetrics = () => {
+				getLiveMetricsNative().then((m) => {
+					if (active && m) setLiveMetrics(m);
+				});
+			};
+			pollMetrics();
+			metricsTimer = window.setInterval(pollMetrics, 3e3);
+		}
+		return () => {
+			active = false;
+			window.clearInterval(timer);
+			if (metricsTimer !== null) window.clearInterval(metricsTimer);
+			if (batteryObj) {
+				batteryObj.removeEventListener("levelchange", handleBatteryChange);
+				batteryObj.removeEventListener("chargingchange", handleBatteryChange);
+			}
+		};
+	}, []);
+	return {
+		timeLabel,
+		batteryPercent,
+		batteryCharging,
+		liveMetrics
+	};
 }
 // node_modules/react/cjs/react-jsx-runtime.production.js
 /**
@@ -13394,7 +13336,7 @@ var REFRESH_OPTIONS = [
 		note: "Panel max"
 	}
 ];
-function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onSelectMode, activeGame, games, onSelectGame, settings, onUpdateSettings, onCopyQuickScript, copiedQuick, onOpenCommands, onOpenApps, runningBgCount, restrictedBgCount, protectedBgCount, protectedPackages, onLaunchGame }) {
+function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onSelectMode, activeGame, games, onSelectGame, settings, onUpdateSettings, onCopyQuickScript, copiedQuick, onOpenCommands, onOpenApps, runningBgCount, restrictedBgCount, protectedBgCount, protectedPackages, onLaunchGame, onOpenAppPicker }) {
 	const [liveFps, setLiveFps] = import_react.useState(settings.refreshTarget);
 	const [cleaningNow, setCleaningNow] = import_react.useState(false);
 	const [cleanMessage, setCleanMessage] = import_react.useState(null);
@@ -13405,18 +13347,25 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 		try {
 			if (isNativeAndroid()) {
 				const res = await clearRamAndCacheNative(activeGame?.packageName ?? "", protectedPackages);
-				if (res) setCleanMessage(res.usedShizuku ? `Cleared ${res.freedCacheMb} MB cache · +${res.freedRamMb} MB RAM (${res.availableRamMb} MB free)` : `Freed ${res.freedRamMb} MB RAM (No-Shizuku mode · ${res.stoppedCount} apps trimmed)`);
-				else setCleanMessage("Cleanup finished.");
+				if (res) {
+					const appsCount = res.trimmedAppsCount ?? res.stoppedCount;
+					setCleanMessage(res.usedShizuku ? `Trimmed ${appsCount} app(s) · ${res.freedCacheMb} MB cache · +${res.freedRamMb} MB RAM (${res.availableRamMb} MB free)` : `Freed ${res.freedRamMb} MB RAM (${res.stoppedCount} apps trimmed) · Start Shizuku to clear other apps' App Info cache`);
+				} else setCleanMessage("Cleanup finished.");
 			} else setCleanMessage("Preview mode — install APK to trim real Android RAM & cache.");
 		} finally {
 			setCleaningNow(false);
 		}
 	};
 	const profile = MODE_PROFILES[mode];
-	const totalRam = 2048;
-	const osPct = profile.ramOsMb / totalRam * 100;
-	const bgPct = profile.ramBgMb / totalRam * 100;
-	const gamePct = profile.ramGameMb / totalRam * 100;
+	const live = telemetry.liveMetrics;
+	const currentCpuUsage = live && live.cpuUsagePercent >= 0 ? Math.max(5, Math.min(100, Math.round(profile.cpuPercent * .65 + live.cpuUsagePercent * .35))) : profile.cpuPercent;
+	const currentGpuUsage = live && live.gpuUsagePercent >= 0 ? Math.max(5, Math.min(100, Math.round(profile.gpuPercent * .65 + live.gpuUsagePercent * .35))) : profile.gpuPercent;
+	const totalRam = live ? live.totalRamMb : 2048;
+	const availRam = live ? live.availRamMb : profile.ramGameMb;
+	const usedRam = live ? live.usedRamMb : profile.ramOsMb + profile.ramBgMb;
+	const osPct = live ? usedRam / totalRam * 100 : profile.ramOsMb / totalRam * 100;
+	const bgPct = live ? 0 : profile.ramBgMb / totalRam * 100;
+	const gamePct = availRam / totalRam * 100;
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 		className: "space-y-8",
 		children: [
@@ -13461,14 +13410,10 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 					children: [
 						/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 							type: "button",
-							onClick: onLaunchGame,
+							onClick: activeGame ? onLaunchGame : onOpenAppPicker ?? onLaunchGame,
 							className: "min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-[#0B0D10] transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer",
 							style: { backgroundColor: profile.accentHex },
-							children: [
-								/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-4 h-4 fill-current" }),
-								"Launch ",
-								activeGame?.name ?? "Game"
-							]
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-4 h-4 fill-current" }), activeGame ? `Launch ${activeGame.name}` : "Select Installed Game"]
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsx("button", {
 							type: "button",
@@ -13594,18 +13539,18 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 										})]
 									}),
 									/* @__PURE__ */ import_jsx_runtime.jsx(AllocationRing, {
-										label: "CPU target",
-										sublabel: "Helio G36 · 8× A53",
-										percent: profile.cpuPercent,
-										clockRange: profile.cpuClockEst,
+										label: "CPU usage",
+										sublabel: live && live.cpuCurMhz > 0 ? `Helio G36 · ${live.cpuCurMhz} MHz live` : "Helio G36 · 8× A53",
+										percent: currentCpuUsage,
+										clockRange: live && live.cpuUsagePercent >= 0 ? `Live ${live.cpuUsagePercent}% · ${profile.cpuClockEst}` : profile.cpuClockEst,
 										accentHex: profile.accentHex,
 										accentTextClass: profile.accentTextClass
 									}),
 									/* @__PURE__ */ import_jsx_runtime.jsx(AllocationRing, {
-										label: "GPU target",
+										label: "GPU usage",
 										sublabel: "PowerVR GE8320",
-										percent: profile.gpuPercent,
-										clockRange: profile.gpuClockEst,
+										percent: currentGpuUsage,
+										clockRange: live && live.gpuUsagePercent >= 0 ? `Live ${live.gpuUsagePercent}% · ${profile.gpuClockEst}` : profile.gpuClockEst,
 										accentHex: profile.accentHex,
 										accentTextClass: profile.accentTextClass
 									})
@@ -13635,7 +13580,7 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 							}),
 							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
 								className: "mt-4 border-t border-white/[0.06] pt-4 text-xs text-slate-400 leading-relaxed",
-								children: "Note: A browser cannot read or lock live Android kernel frequencies. These CPU/GPU targets drive the generated ADB commands—Android’s fixed performance mode, Game Mode priority, and render downscaling."
+								children: mode === "monster" ? "Monster Mode uses Game Mode performance, turns ON Don’t keep activities (always_finish_activities=1), and pauses background auto-sync during gameplay—restoring everything automatically on exit." : mode === "balanced" ? "Balanced Mode uses Game Mode standard, keeps Don’t keep activities OFF for normal multitasking, and preserves normal notification rules." : "Normal Mode leaves Android Go power scheduling untouched for cool, everyday casual gaming."
 							})
 						]
 					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -13645,10 +13590,10 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 								className: "flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between",
 								children: [/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
 									className: "text-base font-semibold text-white",
-									children: "2 GB RAM budget estimate"
-								}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+									children: live ? "Live RAM monitor" : "2 GB RAM budget estimate"
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
 									className: "font-mono text-xs text-slate-300 tabular-nums",
-									children: [profile.ramGameMb, " MB free for game"]
+									children: live ? `${availRam} / ${totalRam} MB free${live.lowMemory ? " · Low RAM" : ""}` : `${availRam} MB free for game`
 								})]
 							}),
 							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -13657,9 +13602,9 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
 										className: "h-full bg-slate-600 transition-all duration-300",
 										style: { width: `${osPct}%` },
-										title: `Android Go OS: ${profile.ramOsMb} MB`
+										title: live ? `Used RAM: ${usedRam} MB` : `Android Go OS: ${profile.ramOsMb} MB`
 									}),
-									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									bgPct > 0 && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 										className: "h-full bg-slate-400/50 transition-all duration-300",
 										style: { width: `${bgPct}%` },
 										title: `Background apps: ${profile.ramBgMb} MB`
@@ -13670,7 +13615,7 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 											width: `${gamePct}%`,
 											backgroundColor: profile.accentHex
 										},
-										title: `Game headroom: ${profile.ramGameMb} MB`
+										title: `Available RAM: ${availRam} MB`
 									})
 								]
 							}),
@@ -13679,24 +13624,24 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 								children: [
 									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 										className: "text-slate-400",
-										children: "Android Go OS"
-									}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+										children: live ? "Total RAM" : "Android Go OS"
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 										className: "mt-0.5 font-mono text-sm font-medium text-slate-200 tabular-nums",
-										children: [profile.ramOsMb, " MB"]
+										children: live ? `${totalRam} MB` : `${profile.ramOsMb} MB`
 									})] }),
 									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 										className: "text-slate-400",
-										children: "Background"
-									}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+										children: live ? "Used RAM" : "Background"
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 										className: "mt-0.5 font-mono text-sm font-medium text-slate-200 tabular-nums",
-										children: [profile.ramBgMb, " MB"]
+										children: live ? `${usedRam} MB` : `${profile.ramBgMb} MB`
 									})] }),
 									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 										className: "text-slate-400",
-										children: "Game headroom"
+										children: live ? "Available RAM" : "Game headroom"
 									}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
 										className: `mt-0.5 font-mono text-sm font-medium tabular-nums ${profile.accentTextClass}`,
-										children: [profile.ramGameMb, " MB"]
+										children: [availRam, " MB"]
 									})] })
 								]
 							}),
@@ -13722,16 +13667,29 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 					className: "lg:col-span-5 flex flex-col gap-6",
 					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 						className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-6 space-y-6",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-							htmlFor: "active-game-select",
-							className: "block text-xs font-medium text-slate-400",
-							children: "Target game package"
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex items-center justify-between gap-2",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+								htmlFor: "active-game-select",
+								className: "block text-xs font-medium text-slate-400",
+								children: "Target game package"
+							}), onOpenAppPicker && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+								type: "button",
+								onClick: onOpenAppPicker,
+								className: "text-[11px] font-medium text-emerald-400 hover:text-emerald-300 cursor-pointer",
+								children: "+ Add from Installed Apps"
+							})]
 						}), /* @__PURE__ */ import_jsx_runtime.jsx("select", {
 							id: "active-game-select",
 							value: activeGame?.id ?? "",
 							onChange: (e) => onSelectGame(e.target.value),
-							className: "mt-2 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.1] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none cursor-pointer",
-							children: games.map((g) => /* @__PURE__ */ import_jsx_runtime.jsxs("option", {
+							disabled: games.length === 0,
+							className: "mt-2 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.1] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none cursor-pointer disabled:opacity-60",
+							children: games.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsx("option", {
+								value: "",
+								className: "bg-[#0B0D10] text-slate-400",
+								children: "No downloaded games added yet"
+							}) : games.map((g) => /* @__PURE__ */ import_jsx_runtime.jsxs("option", {
 								value: g.id,
 								className: "bg-[#0B0D10] text-white",
 								children: [
@@ -14186,7 +14144,25 @@ function GamesView({ games, activeGameId, onSelectGameAndLoad, onLaunchGame, onU
 					})
 				]
 			}),
-			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+			games.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "rounded-2xl bg-[#13171D] border border-dashed border-white/[0.14] p-8 text-center space-y-3",
+				children: [
+					/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+						className: "text-base font-semibold text-white",
+						children: "No downloaded games added yet"
+					}),
+					/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+						className: "mx-auto max-w-md text-xs sm:text-sm text-slate-400 leading-relaxed",
+						children: "Pre-saved sample games have been removed so only games actually installed on your Redmi A2 appear here. Pick any downloaded game from your phone to boost it automatically."
+					}),
+					onOpenAppPicker && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+						type: "button",
+						onClick: onOpenAppPicker,
+						className: "mt-2 min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-emerald-400 transition-colors cursor-pointer",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx(Plus, { className: "w-4 h-4" }), "Select from Installed Apps"]
+					})
+				]
+			}) : /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 				className: "grid grid-cols-1 gap-4 md:grid-cols-2",
 				children: games.map((game) => {
 					const isCurrent = game.id === activeGameId;
@@ -14222,7 +14198,7 @@ function GamesView({ games, activeGameId, onSelectGameAndLoad, onLaunchGame, onU
 											children: game.packageName
 										})
 									]
-								}), games.length > 1 && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 									type: "button",
 									onClick: () => onRemoveGame(game.id),
 									"aria-label": `Remove ${game.name}`,
@@ -34414,7 +34390,7 @@ function(t) {
 	}, t.allowFsRead = void 0, t.loadImageFile = t.loadFile;
 }(E.API), function(e) {
 	function r() {
-		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-gp4xOwly.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
+		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-C9sB3C4s.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
 			return Promise.reject(/* @__PURE__ */ new Error("Could not load html2canvas: " + t));
 		}).then(function(t) {
 			return t.default ? t.default : t;
@@ -35586,7 +35562,7 @@ function(t) {
 		ignoreAnimation: !0,
 		ignoreDimensions: !0
 	}, d = this;
-	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-ZVaOYMsK.js"), [])).catch(function(t) {
+	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-DqZvfDkp.js"), [])).catch(function(t) {
 		return Promise.reject(/* @__PURE__ */ new Error("Could not load canvg: " + t));
 	}).then(function(t) {
 		return t.default ? t.default : t;
@@ -39181,10 +39157,10 @@ function CommandsView({ mode, activeGame, games, restrictedPackages, protectedPa
 									className: "rounded-xl bg-[#0B0D10] border border-white/[0.06] p-3.5",
 									children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 										className: "text-slate-400",
-										children: "No-Shizuku Permissions"
+										children: "One-Time Setup (No-Shizuku)"
 									}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 										className: "mt-1 font-semibold text-white",
-										children: shizukuStatus?.standaloneReady ? shizukuStatus.writeSecureGranted ? "All granted · Ready" : "Overlay + Usage ready" : shizukuStatus?.overlayGranted ? "Overlay only · Grant all" : "Tap Grant All Once"
+										children: shizukuStatus?.setupCompleted || shizukuStatus?.standaloneReady ? shizukuStatus?.writeSecureGranted ? "Single-time setup done · Ready" : "Overlay + Usage ready" : shizukuStatus?.overlayGranted ? "Overlay only · Connect Shizuku once" : "Connect Shizuku once"
 									})]
 								}),
 								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -39875,8 +39851,12 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 	const runningBgApps = bgApps.filter((a) => a.running);
 	const stoppableRunningBgApps = runningBgApps.filter((a) => !a.protectedFromCleanup);
 	const stoppedBgRamMb = bgApps.filter((a) => !a.running).reduce((sum, a) => sum + a.ramMb, 0);
-	const effectiveRamFree = Math.min(1480, profile.ramGameMb + bonusRamMb + Math.round(stoppedBgRamMb * .45));
-	const ramFreePercent = Math.round(effectiveRamFree / 2048 * 100);
+	const live = telemetry.liveMetrics;
+	const totalRamMb = live ? live.totalRamMb : 2048;
+	const effectiveRamFree = live ? live.availRamMb : Math.min(1480, profile.ramGameMb + bonusRamMb + Math.round(stoppedBgRamMb * .45));
+	const ramFreePercent = Math.round(effectiveRamFree / Math.max(1, totalRamMb) * 100);
+	const liveCpuPct = live && live.cpuUsagePercent >= 0 ? Math.max(5, Math.min(100, Math.round(profile.cpuPercent * .65 + live.cpuUsagePercent * .35))) : profile.cpuPercent;
+	const liveGpuPct = live && live.gpuUsagePercent >= 0 ? Math.max(5, Math.min(100, Math.round(profile.gpuPercent * .65 + live.gpuUsagePercent * .35))) : profile.gpuPercent;
 	const drawerTranslate = dragOffset !== null ? `translateX(${dragOffset - sidebarWidth}px)` : sidebarOpen ? "translateX(0px)" : "translateX(-108%)";
 	const bgAppsSection = /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 		className: "rounded-xl bg-[#090C11]/90 border border-white/[0.08] p-2 space-y-1.5",
@@ -40001,7 +39981,7 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 							className: "flex items-center justify-center rounded-lg bg-white/[0.025] border border-white/[0.07] py-1.5",
 							children: /* @__PURE__ */ import_jsx_runtime.jsx(VivoCircularDial, {
 								label: "CPU",
-								percent: profile.cpuPercent,
+								percent: liveCpuPct,
 								color: cpuDialColor,
 								size: dialSize
 							})
@@ -40046,7 +40026,7 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 							className: "flex items-center justify-center rounded-lg bg-white/[0.025] border border-white/[0.07] py-1.5",
 							children: /* @__PURE__ */ import_jsx_runtime.jsx(VivoCircularDial, {
 								label: "GPU",
-								percent: profile.gpuPercent,
+								percent: liveGpuPct,
 								color: gpuDialColor,
 								size: dialSize
 							})
@@ -40054,22 +40034,30 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 					]
 				}),
 				showRam && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-					className: "inline-flex items-center gap-1.5 rounded-md bg-emerald-500/[0.08] border border-emerald-500/35 px-3 py-1",
+					className: "inline-flex items-center gap-1.5 rounded-md bg-emerald-500/[0.08] border border-emerald-500/35 px-3 py-1 whitespace-nowrap",
 					children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 						className: "text-[9px] text-slate-300 uppercase tracking-wider font-medium leading-none",
 						children: "RAM"
 					}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-						className: "font-mono text-[12px] font-bold tabular-nums text-emerald-400 leading-none",
-						children: [effectiveRamFree, " MB"]
+						className: "font-mono text-[11.5px] font-bold tabular-nums text-emerald-400 leading-none whitespace-nowrap",
+						children: [
+							effectiveRamFree,
+							"/",
+							totalRamMb,
+							" MB"
+						]
 					})]
 				})
 			]
 		}), showRam && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 			className: "space-y-1 pt-0.5 border-t border-white/[0.07]",
 			children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "flex items-center justify-between text-[9.5px] text-slate-400",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: ["Helio G36 · ", profile.cpuClockEst] }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-					className: "font-mono tabular-nums text-emerald-400",
+				className: "flex items-center justify-between gap-2 text-[9.5px] text-slate-400 whitespace-nowrap",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+					className: "truncate",
+					children: ["Helio G36 · ", profile.cpuClockEst]
+				}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+					className: "font-mono tabular-nums text-emerald-400 shrink-0",
 					children: [
 						"Free ",
 						ramFreePercent,
@@ -40361,6 +40349,12 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 function InstalledAppsModal({ isOpen, onClose, installedApps, games, bgApps, onAddGameFromApp, onToggleProtectedApp, onToggleRestrictApp, onRescan, isScanning = false, initialFilter = "all", title = "Installed Apps Manager", subtitle = "Select any non-system app to add to your game library, protect from memory clearing, or restrict in background." }) {
 	const [filter, setFilter] = import_react.useState(initialFilter);
 	const [search, setSearch] = import_react.useState("");
+	import_react.useEffect(() => {
+		if (isOpen) {
+			setFilter(initialFilter);
+			setSearch("");
+		}
+	}, [isOpen, initialFilter]);
 	const gamesPkgSet = import_react.useMemo(() => new Set(games.map((g) => g.packageName.toLowerCase())), [games]);
 	const bgAppsByPkg = import_react.useMemo(() => {
 		const map = /* @__PURE__ */ new Map();
@@ -40704,12 +40698,14 @@ function preserveUserPrefs(prev) {
 	};
 }
 function loadPersistedState() {
+	const legacyPresetSet = new Set(LEGACY_PRESET_GAME_IDS);
 	try {
 		const raw = localStorage.getItem(STORAGE_KEY);
 		if (raw) {
 			const parsed = JSON.parse(raw);
 			const mode = parsed.mode === "normal" || parsed.mode === "balanced" || parsed.mode === "monster" ? parsed.mode : "balanced";
-			const games = Array.isArray(parsed.games) && parsed.games.length > 0 ? parsed.games : INITIAL_GAMES;
+			const rawGames = Array.isArray(parsed.games) ? parsed.games : INITIAL_GAMES;
+			const games = parsed.presetsCleanedV2 ? rawGames : rawGames.filter((g) => !legacyPresetSet.has(g.id));
 			const bgApps = Array.isArray(parsed.bgApps) && parsed.bgApps.length > 0 ? parsed.bgApps.map((a) => ({
 				...a,
 				restrictDuringGame: Boolean(a.restrictDuringGame),
@@ -40717,22 +40713,24 @@ function loadPersistedState() {
 			})) : INITIAL_BACKGROUND_APPS;
 			return {
 				mode,
-				activeGameId: typeof parsed.activeGameId === "string" && games.some((g) => g.id === parsed.activeGameId) ? parsed.activeGameId : games[0].id,
+				activeGameId: typeof parsed.activeGameId === "string" && games.some((g) => g.id === parsed.activeGameId) ? parsed.activeGameId : games[0]?.id ?? "",
 				games,
 				bgApps,
 				settings: {
 					...getDefaultSettings(mode),
 					...parsed.settings ?? {}
-				}
+				},
+				presetsCleanedV2: true
 			};
 		}
 	} catch {}
 	return {
 		mode: "balanced",
-		activeGameId: INITIAL_GAMES[0].id,
+		activeGameId: INITIAL_GAMES[0]?.id ?? "",
 		games: INITIAL_GAMES,
 		bgApps: INITIAL_BACKGROUND_APPS,
-		settings: getDefaultSettings("balanced")
+		settings: getDefaultSettings("balanced"),
+		presetsCleanedV2: true
 	};
 }
 var NAV_ITEMS = [
@@ -40792,7 +40790,8 @@ function App() {
 				activeGameId,
 				games,
 				bgApps,
-				settings
+				settings,
+				presetsCleanedV2: true
 			};
 			localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
 		} catch {}
@@ -40879,10 +40878,25 @@ function App() {
 			id: `bg-${Date.now()}`
 		}, ...prev]);
 	};
+	const filterGamesToDownloaded = (detected) => {
+		if (!isNativeAndroid() || detected.length === 0) return;
+		const detectedPkgSet = new Set(detected.map((d) => d.packageName.toLowerCase()));
+		setGames((prev) => {
+			const installedOnly = prev.filter((g) => detectedPkgSet.has(g.packageName.toLowerCase()));
+			if (installedOnly.length === prev.length) return prev;
+			return installedOnly;
+		});
+	};
+	import_react.useEffect(() => {
+		if (games.length === 0 && activeGameId !== "") setActiveGameId("");
+		else if (games.length > 0 && !games.some((g) => g.id === activeGameId)) setActiveGameId(games[0].id);
+	}, [games, activeGameId]);
 	const handleMergeDetectedApps = (detected) => {
+		const detectedPkgSet = new Set(detected.map((d) => d.packageName.toLowerCase()));
 		setBgApps((prev) => {
-			const byPkg = new Map(prev.map((item) => [item.packageName.toLowerCase(), item]));
-			const updated = prev.map((item) => {
+			const baseList = isNativeAndroid() && detected.length > 0 ? prev.filter((item) => detectedPkgSet.has(item.packageName.toLowerCase())) : prev;
+			const byPkg = new Map(baseList.map((item) => [item.packageName.toLowerCase(), item]));
+			const updated = baseList.map((item) => {
 				const found = detected.find((d) => d.packageName.toLowerCase() === item.packageName.toLowerCase());
 				return found ? {
 					...item,
@@ -40914,6 +40928,7 @@ function App() {
 			if (mounted && Array.isArray(detected) && detected.length > 0) {
 				setInstalledApps(detected);
 				handleMergeDetectedApps(detected);
+				filterGamesToDownloaded(detected);
 			}
 		});
 		return () => {
@@ -40981,6 +40996,7 @@ function App() {
 			const detected = await listThirdPartyAppsViaShizuku();
 			setInstalledApps(detected);
 			handleMergeDetectedApps(detected);
+			filterGamesToDownloaded(detected);
 		} finally {
 			setIsScanningApps(false);
 		}
@@ -40990,7 +41006,8 @@ function App() {
 		const nextSettings = getDefaultSettings(nextMode);
 		setSettings((prev) => ({
 			...nextSettings,
-			...preserveUserPrefs(prev)
+			...preserveUserPrefs(prev),
+			blockNotificationsDnd: nextMode === "monster" ? prev.blockNotificationsDnd : false
 		}));
 		if (activeGame) setGames((prev) => prev.map((g) => g.id === activeGame.id ? {
 			...g,
@@ -41028,7 +41045,10 @@ function App() {
 	};
 	const handleLaunchGame = (gameToLaunch) => {
 		const target = gameToLaunch ?? activeGame;
-		if (!target) return;
+		if (!target) {
+			handleOpenAppPicker("all");
+			return;
+		}
 		setExitNotice(null);
 		setActiveGameId(target.id);
 		setMode(target.selectedMode);
@@ -41049,15 +41069,15 @@ function App() {
 			};
 		}));
 		if (isNativeAndroid()) {
-			if (settings.blockNotificationsDnd) setDoNotDisturbViaShizuku(true);
-			if (settings.autoBoostOnLaunch) {
+			setNativeWatcherEnabled(true);
+			if (!settings.autoBoostOnLaunch) {
+				if (settings.blockNotificationsDnd) setDoNotDisturbViaShizuku(true);
 				if (settings.clearRamOnBoost) clearRamAndCacheNative(target.packageName, protectedPackages);
 				else {
 					clearNonSystemCacheViaShizuku(target.packageName, protectedPackages);
 					closeBackgroundAppsViaShizuku(target.packageName, protectedPackages);
 				}
 			}
-			setNativeWatcherEnabled(true);
 			launchNativeApp(target.packageName).then((launched) => {
 				if (!launched) setExitNotice(`Could not open ${target.name}. Please verify ${target.packageName} is installed, or pick your installed game using "Select from Installed Apps".`);
 			});
@@ -41116,8 +41136,8 @@ function App() {
 	const handleRemoveGame = (id) => {
 		setGames((prev) => {
 			const remaining = prev.filter((g) => g.id !== id);
-			if (id === activeGameId && remaining.length > 0) setActiveGameId(remaining[0].id);
-			return remaining.length > 0 ? remaining : prev;
+			if (id === activeGameId) setActiveGameId(remaining[0]?.id ?? "");
+			return remaining;
 		});
 	};
 	const handleCopyQuickScript = async () => {
@@ -41214,7 +41234,8 @@ function App() {
 						restrictedBgCount: restrictedPackages.length,
 						protectedBgCount: protectedPackages.length,
 						protectedPackages,
-						onLaunchGame: () => handleLaunchGame()
+						onLaunchGame: () => handleLaunchGame(),
+						onOpenAppPicker: () => handleOpenAppPicker("all")
 					}),
 					activeTab === "games" && /* @__PURE__ */ import_jsx_runtime.jsx(GamesView, {
 						games,

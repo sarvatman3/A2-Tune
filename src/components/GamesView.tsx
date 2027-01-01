@@ -237,8 +237,28 @@ export function GamesView({
       )}
 
       {/* Games List */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {games.map((game) => {
+      {games.length === 0 ? (
+        <div className="rounded-2xl bg-[#13171D] border border-dashed border-white/[0.14] p-8 text-center space-y-3">
+          <p className="text-base font-semibold text-white">
+            No downloaded games added yet
+          </p>
+          <p className="mx-auto max-w-md text-xs sm:text-sm text-slate-400 leading-relaxed">
+            Pre-saved sample games have been removed so only games actually installed on your Redmi A2 appear here. Pick any downloaded game from your phone to boost it automatically.
+          </p>
+          {onOpenAppPicker && (
+            <button
+              type="button"
+              onClick={onOpenAppPicker}
+              className="mt-2 min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-emerald-400 transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Select from Installed Apps
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {games.map((game) => {
           const isCurrent = game.id === activeGameId;
           const m = MODE_PROFILES[game.selectedMode];
 
@@ -268,16 +288,14 @@ export function GamesView({
                   </p>
                 </div>
 
-                {games.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => onRemoveGame(game.id)}
-                    aria-label={`Remove ${game.name}`}
-                    className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-white/[0.06] hover:text-red-400 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => onRemoveGame(game.id)}
+                  aria-label={`Remove ${game.name}`}
+                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-white/[0.06] hover:text-red-400 transition-colors cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
               </div>
 
               <p className="mt-3 text-xs text-slate-400 leading-relaxed">{game.notes}</p>
@@ -351,6 +369,7 @@ export function GamesView({
           );
         })}
       </div>
+      )}
     </div>
   );
 }

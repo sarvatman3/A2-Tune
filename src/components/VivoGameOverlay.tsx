@@ -543,8 +543,20 @@ export function VivoGameOverlay({
   const runningBgApps = bgApps.filter((a) => a.running);
   const stoppableRunningBgApps = runningBgApps.filter((a) => !a.protectedFromCleanup);
   const stoppedBgRamMb = bgApps.filter((a) => !a.running).reduce((sum, a) => sum + a.ramMb, 0);
-  const effectiveRamFree = Math.min(1480, profile.ramGameMb + bonusRamMb + Math.round(stoppedBgRamMb * 0.45));
-  const ramFreePercent = Math.round((effectiveRamFree / 2048) * 100);
+  const live = telemetry.liveMetrics;
+  const totalRamMb = live ? live.totalRamMb : 2048;
+  const effectiveRamFree = live
+    ? live.availRamMb
+    : Math.min(1480, profile.ramGameMb + bonusRamMb + Math.round(stoppedBgRamMb * 0.45));
+  const ramFreePercent = Math.round((effectiveRamFree / Math.max(1, totalRamMb)) * 100);
+  const liveCpuPct =
+    live && live.cpuUsagePercent >= 0
+      ? Math.max(5, Math.min(100, Math.round(profile.cpuPercent * 0.65 + live.cpuUsagePercent * 0.35)))
+      : profile.cpuPercent;
+  const liveGpuPct =
+    live && live.gpuUsagePercent >= 0
+      ? Math.max(5, Math.min(100, Math.round(profile.gpuPercent * 0.65 + live.gpuUsagePercent * 0.35)))
+      : profile.gpuPercent;
 
   // Compute drawer X transform: hidden (-105%), open (0), or actively dragged
   const drawerTranslate =
@@ -726,7 +738,7 @@ export function VivoGameOverlay({
           <div className="flex items-center justify-center rounded-lg bg-white/[0.025] border border-white/[0.07] py-1.5">
             <VivoCircularDial
               label="CPU"
-              percent={profile.cpuPercent}
+              percent={liveCpuPct}
               color={cpuDialColor}
               size={dialSize}
             />
@@ -783,7 +795,7 @@ export function VivoGameOverlay({
           <div className="flex items-center justify-center rounded-lg bg-white/[0.025] border border-white/[0.07] py-1.5">
             <VivoCircularDial
               label="GPU"
-              percent={profile.gpuPercent}
+              percent={liveGpuPct}
               color={gpuDialColor}
               size={dialSize}
             />
@@ -792,12 +804,12 @@ export function VivoGameOverlay({
 
         {/* RAM centered below & midway between CPU and GPU dials */}
         {showRam && (
-          <div className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/[0.08] border border-emerald-500/35 px-3 py-1">
+          <div className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/[0.08] border border-emerald-500/35 px-3 py-1 whitespace-nowrap">
             <span className="text-[9px] text-slate-300 uppercase tracking-wider font-medium leading-none">
               RAM
             </span>
-            <span className="font-mono text-[12px] font-bold tabular-nums text-emerald-400 leading-none">
-              {effectiveRamFree} MB
+            <span className="font-mono text-[11.5px] font-bold tabular-nums text-emerald-400 leading-none whitespace-nowrap">
+              {effectiveRamFree}/{totalRamMb} MB
             </span>
           </div>
         )}
@@ -805,9 +817,9 @@ export function VivoGameOverlay({
 
       {showRam && (
         <div className="space-y-1 pt-0.5 border-t border-white/[0.07]">
-          <div className="flex items-center justify-between text-[9.5px] text-slate-400">
-            <span>Helio G36 · {profile.cpuClockEst}</span>
-            <span className="font-mono tabular-nums text-emerald-400">
+          <div className="flex items-center justify-between gap-2 text-[9.5px] text-slate-400 whitespace-nowrap">
+            <span className="truncate">Helio G36 · {profile.cpuClockEst}</span>
+            <span className="font-mono tabular-nums text-emerald-400 shrink-0">
               Free {ramFreePercent}%
             </span>
           </div>

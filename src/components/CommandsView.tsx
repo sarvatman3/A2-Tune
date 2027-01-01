@@ -395,15 +395,15 @@ export function CommandsView({
                 </p>
               </div>
               <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-3.5">
-                <p className="text-slate-400">No-Shizuku Permissions</p>
+                <p className="text-slate-400">One-Time Setup (No-Shizuku)</p>
                 <p className="mt-1 font-semibold text-white">
-                  {shizukuStatus?.standaloneReady
-                    ? shizukuStatus.writeSecureGranted
-                      ? 'All granted · Ready'
+                  {shizukuStatus?.setupCompleted || shizukuStatus?.standaloneReady
+                    ? shizukuStatus?.writeSecureGranted
+                      ? 'Single-time setup done · Ready'
                       : 'Overlay + Usage ready'
                     : shizukuStatus?.overlayGranted
-                      ? 'Overlay only · Grant all'
-                      : 'Tap Grant All Once'}
+                      ? 'Overlay only · Connect Shizuku once'
+                      : 'Connect Shizuku once'}
                 </p>
               </div>
               <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-3.5">

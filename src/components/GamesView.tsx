@@ -12,6 +12,8 @@ interface GamesViewProps {
   onUpdateGame: (id: string, patch: Partial<GameEntry>) => void;
   onAddGame: (game: Omit<GameEntry, 'id'>) => void;
   onRemoveGame: (id: string) => void;
+  onOpenAppPicker?: () => void;
+  installedAppsCount?: number;
 }
 
 export function GamesView({
@@ -22,6 +24,8 @@ export function GamesView({
   onUpdateGame,
   onAddGame,
   onRemoveGame,
+  onOpenAppPicker,
+  installedAppsCount,
 }: GamesViewProps) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [name, setName] = useState('');
@@ -51,7 +55,7 @@ export function GamesView({
       genre: genre.trim() || 'Game',
       recommendedMode: selectedMode,
       selectedMode,
-      downscaleFactor,
+      downscaleFactor: MODE_PROFILES[selectedMode].defaultScale,
       targetFps,
       orientation,
       notes: 'Custom profile saved locally for Redmi A2.',
@@ -75,18 +79,35 @@ export function GamesView({
             Game profiles
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-slate-400 leading-relaxed">
-            Pick a game to assign its Normal, Balanced, or Monster profile, resolution scale, and FPS pacing cap. Tap any game to load it into the Booster and ADB Script Studio.
+            Pick any installed game from your phone to assign its Normal, Balanced, or Monster profile and FPS cap. Tap any game to tune it or launch with the Vivo-style overlay.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowAddForm((prev) => !prev)}
-          className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[#0B0D10] hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          {showAddForm ? 'Close form' : 'Add game'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onOpenAppPicker && (
+            <button
+              type="button"
+              onClick={onOpenAppPicker}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[#0B0D10] hover:bg-slate-200 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-md shadow-white/5"
+            >
+              <Plus className="w-4 h-4 text-emerald-600" />
+              Select from Installed Apps
+              {installedAppsCount !== undefined && installedAppsCount > 0 && (
+                <span className="font-mono text-xs text-slate-500">
+                  ({installedAppsCount})
+                </span>
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowAddForm((prev) => !prev)}
+            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.14] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {showAddForm ? 'Close manual form' : 'Manual entry'}
+          </button>
+        </div>
       </section>
 
       {showAddForm && (
@@ -156,23 +177,7 @@ export function GamesView({
                 ))}
               </select>
             </div>
-            <div>
-              <label htmlFor="game-scale-select" className="block text-xs font-medium text-slate-400">
-                Render scale
-              </label>
-              <select
-                id="game-scale-select"
-                value={downscaleFactor}
-                onChange={(e) => setDownscaleFactor(parseFloat(e.target.value))}
-                className="mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none"
-              >
-                <option value={1.0} className="bg-[#0B0D10]">1.00× Native (720 × 1600)</option>
-                <option value={0.85} className="bg-[#0B0D10]">0.85× Sharp (612 × 1360)</option>
-                <option value={0.75} className="bg-[#0B0D10]">0.75× Smooth (540 × 1200)</option>
-                <option value={0.7} className="bg-[#0B0D10]">0.70× Performance (504 × 1120)</option>
-                <option value={0.6} className="bg-[#0B0D10]">0.60× Ultra-Light (432 × 960)</option>
-              </select>
-            </div>
+
             <div>
               <label htmlFor="game-fps-select" className="block text-xs font-medium text-slate-400">
                 FPS cap

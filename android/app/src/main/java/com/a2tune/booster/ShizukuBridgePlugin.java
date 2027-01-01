@@ -3,7 +3,9 @@ package com.a2tune.booster;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.os.Build;
 import android.provider.Settings;
 
@@ -16,7 +18,12 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import org.json.JSONArray;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -144,39 +151,94 @@ public class ShizukuBridgePlugin extends Plugin {
 
     @PluginMethod
     public void listThirdPartyApps(PluginCall call) {
-        if (!ShizukuHolder.hasPermission()) {
-            call.reject("Shizuku permission not granted.");
-            return;
-        }
         executor.execute(() -> {
-            String pkgsOut = ShizukuHolder.exec(getContext(), "pm list packages -3");
-            String psOut = ShizukuHolder.exec(getContext(), "ps -A -o ARGS=");
-
+            PackageManager pm = getContext().getPackageManager();
             Set<String> runningProcs = new HashSet<>();
-            if (psOut != null) {
-                for (String line : psOut.split("\n")) {
-                    String token = line.trim().split("\\s+")[0];
-                    int colonIdx = token.indexOf(':');
-                    if (colonIdx > 0) {
-                        token = token.substring(0, colonIdx);
+            Set<String> pkgSet = new HashSet<>();
+            Map<String, String> labels = new HashMap<>();
+
+            boolean shizukuOk = ShizukuHolder.hasPermission();
+            if (shizukuOk) {
+                String psOut = ShizukuHolder.exec(getContext(), "ps -A -o ARGS=");
+                if (psOut != null && !psOut.startsWith("ERROR:")) {
+                    for (String line : psOut.split("\n")) {
+                        String token = line.trim().split("\\s+")[0];
+                        int colonIdx = token.indexOf(':');
+                        if (colonIdx > 0) {
+                            token = token.substring(0, colonIdx);
+                        }
+                        if (!token.isEmpty()) {
+                            runningProcs.add(token);
+                        }
                     }
-                    if (!token.isEmpty()) {
-                        runningProcs.add(token);
+                }
+
+                String pkgsOut = ShizukuHolder.exec(getContext(), "pm list packages -3");
+                if (pkgsOut != null && !pkgsOut.startsWith("ERROR:")) {
+                    for (String line : pkgsOut.split("\n")) {
+                        String clean = line.replace("package:", "").trim();
+                        if (SAFE_PKG.matcher(clean).matches() && !clean.equals(getContext().getPackageName())) {
+                            pkgSet.add(clean);
+                        }
                     }
                 }
             }
 
-            JSArray apps = new JSArray();
-            if (pkgsOut != null && !pkgsOut.startsWith("ERROR:")) {
-                for (String line : pkgsOut.split("\n")) {
-                    String pkg = line.replace("package:", "").trim();
-                    if (!SAFE_PKG.matcher(pkg).matches()) continue;
-                    if (pkg.equals(getContext().getPackageName())) continue;
-                    JSObject item = new JSObject();
-                    item.put("packageName", pkg);
-                    item.put("running", runningProcs.contains(pkg));
-                    apps.put(item);
+            Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+            mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+            try {
+                List<ResolveInfo> resolveList = pm.queryIntentActivities(mainIntent, 0);
+                for (ResolveInfo ri : resolveList) {
+                    if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                        String pkg = ri.activityInfo.packageName;
+                        if (!pkg.equals(getContext().getPackageName())) {
+                            try {
+                                ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                                if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0 || pkgSet.contains(pkg)) {
+                                    pkgSet.add(pkg);
+                                    CharSequence l = ri.loadLabel(pm);
+                                    if (l != null && l.length() > 0) {
+                                        labels.put(pkg, l.toString());
+                                    }
+                                }
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
                 }
+            } catch (Exception ignored) {
+            }
+
+            for (String pkg : pkgSet) {
+                if (!labels.containsKey(pkg)) {
+                    try {
+                        ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                        CharSequence label = pm.getApplicationLabel(ai);
+                        if (label != null && label.length() > 0) {
+                            labels.put(pkg, label.toString());
+                        }
+                    } catch (Exception ignored) {
+                        int lastDot = pkg.lastIndexOf('.');
+                        String tail = lastDot >= 0 && lastDot < pkg.length() - 1 ? pkg.substring(lastDot + 1) : pkg;
+                        labels.put(pkg, tail.substring(0, 1).toUpperCase(Locale.US) + tail.substring(1));
+                    }
+                }
+            }
+
+            List<String> sortedPkgs = new ArrayList<>(pkgSet);
+            sortedPkgs.sort((a, b) -> {
+                String la = labels.getOrDefault(a, a);
+                String lb = labels.getOrDefault(b, b);
+                return la.compareToIgnoreCase(lb);
+            });
+
+            JSArray apps = new JSArray();
+            for (String pkg : sortedPkgs) {
+                JSObject item = new JSObject();
+                item.put("packageName", pkg);
+                item.put("name", labels.getOrDefault(pkg, pkg));
+                item.put("running", runningProcs.contains(pkg));
+                apps.put(item);
             }
 
             JSObject res = new JSObject();

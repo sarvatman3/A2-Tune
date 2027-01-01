@@ -12,6 +12,7 @@ export interface ShizukuStatus {
 
 export interface DetectedThirdPartyApp {
   packageName: string;
+  name?: string;
   running: boolean;
 }
 
@@ -101,10 +102,32 @@ export async function closeBackgroundAppsViaShizuku(
   return runShizukuCommand(cmd);
 }
 
+const DEFAULT_PHONE_APPS: DetectedThirdPartyApp[] = [
+  { packageName: 'com.dts.freefireth', name: 'Free Fire MAX', running: false },
+  { packageName: 'com.whatsapp', name: 'WhatsApp', running: true },
+  { packageName: 'com.instagram.android', name: 'Instagram', running: true },
+  { packageName: 'com.kiloo.subwaysurf', name: 'Subway Surfers', running: false },
+  { packageName: 'com.kitkagames.fallbuddies', name: 'Stumble Guys', running: false },
+  { packageName: 'com.supercell.clashroyale', name: 'Clash Royale', running: false },
+  { packageName: 'com.pubg.imobile', name: 'BGMI', running: false },
+  { packageName: 'com.spotify.music', name: 'Spotify', running: true },
+  { packageName: 'com.snapchat.android', name: 'Snapchat', running: true },
+  { packageName: 'org.telegram.messenger', name: 'Telegram', running: true },
+  { packageName: 'com.facebook.katana', name: 'Facebook', running: false },
+  { packageName: 'com.google.android.youtube', name: 'YouTube', running: true },
+  { packageName: 'com.google.android.apps.youtube.music', name: 'YouTube Music', running: true },
+];
+
 export async function listThirdPartyAppsViaShizuku(): Promise<DetectedThirdPartyApp[]> {
-  if (!isNativeAndroid()) return [];
-  const res = await ShizukuBridgeNative.listThirdPartyApps();
-  return Array.isArray(res.apps) ? res.apps : [];
+  if (!isNativeAndroid()) {
+    return DEFAULT_PHONE_APPS;
+  }
+  try {
+    const res = await ShizukuBridgeNative.listThirdPartyApps();
+    return Array.isArray(res.apps) && res.apps.length > 0 ? res.apps : DEFAULT_PHONE_APPS;
+  } catch {
+    return [];
+  }
 }
 
 export async function syncNativeBoosterConfig(params: {

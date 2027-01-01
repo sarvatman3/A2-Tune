@@ -27,9 +27,11 @@ interface BackgroundAppsViewProps {
   onRestoreAll: () => void;
   onAddApp: (app: Omit<BackgroundAppEntry, 'id'>) => void;
   onMergeDetectedApps: (detected: DetectedThirdPartyApp[]) => void;
+  onOpenAppPicker?: (initialFilter?: 'all' | 'protected' | 'restricted') => void;
+  installedAppsCount?: number;
 }
 
-type FilterKind = 'running' | 'protected' | 'restricted' | 'social' | 'stopped';
+type FilterKind = 'protected' | 'restricted' | 'running' | 'social' | 'stopped';
 
 export function BackgroundAppsView({
   apps,
@@ -43,8 +45,10 @@ export function BackgroundAppsView({
   onRestoreAll,
   onAddApp,
   onMergeDetectedApps,
+  onOpenAppPicker,
+  installedAppsCount,
 }: BackgroundAppsViewProps) {
-  const [filter, setFilter] = useState<FilterKind>('running');
+  const [filter, setFilter] = useState<FilterKind>('protected');
   const prefixAdb = false;
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
@@ -202,17 +206,34 @@ export function BackgroundAppsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onOpenAppPicker && (
+            <button
+              type="button"
+              onClick={() => onOpenAppPicker('all')}
+              className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-slate-200 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-md shadow-white/5"
+            >
+              <Plus className="w-3.5 h-3.5 text-emerald-600" />
+              Select from Installed Apps
+              {installedAppsCount !== undefined && installedAppsCount > 0 && (
+                <span className="font-mono text-xs text-slate-500">
+                  ({installedAppsCount})
+                </span>
+              )}
+            </button>
+          )}
+
           {nativeAndroid && (
             <button
               type="button"
               onClick={handleScanPhoneApps}
               disabled={scanning}
-              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-emerald-400 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.08] px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/[0.14] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
-              {scanning ? 'Scanning...' : 'Scan Phone Apps'}
+              <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin text-emerald-400' : ''}`} />
+              {scanning ? 'Scanning...' : 'Scan Phone'}
             </button>
           )}
+
           <button
             type="button"
             onClick={() =>
@@ -225,24 +246,26 @@ export function BackgroundAppsView({
           >
             Stop unprotected social ({runningSocialApps.filter((a) => !a.protectedFromCleanup).length})
           </button>
+
           <button
             type="button"
             onClick={() => {
               setAddMode('protect');
               setShowAdd(true);
             }}
-            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Shield className="w-3.5 h-3.5" />
             Protect app
           </button>
+
           <button
             type="button"
             onClick={() => setShowAdd((prev) => !prev)}
-            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.08] px-4 py-2 text-xs font-medium text-white hover:bg-white/[0.14] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.08] px-3.5 py-2 text-xs font-medium text-white hover:bg-white/[0.14] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            Add app
+            Manual add
           </button>
         </div>
       </section>
@@ -253,38 +276,82 @@ export function BackgroundAppsView({
         </div>
       )}
 
-      {/* Lifecycle Summary Strip */}
+      {/* Interactive Lifecycle Summary Strip */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl bg-[#13171D] border border-emerald-500/25 p-5">
-          <div className="flex items-center gap-2 text-xs text-emerald-400">
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span className="font-medium">Protected (Never cleared or closed)</span>
+        <button
+          type="button"
+          onClick={() => setFilter('protected')}
+          className={`text-left rounded-2xl p-5 border transition-all cursor-pointer ${
+            filter === 'protected'
+              ? 'bg-[#14231C] border-emerald-500 ring-2 ring-emerald-500/30 shadow-lg shadow-emerald-500/10'
+              : 'bg-[#13171D] border-emerald-500/25 hover:border-emerald-500/50 hover:bg-[#131B17]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-emerald-400 font-semibold">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>Protected Apps</span>
+            </div>
+            <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-400/80">
+              {filter === 'protected' ? 'Viewing' : 'Tap to view'}
+            </span>
           </div>
-          <p className="mt-1 font-mono text-2xl font-bold text-white tabular-nums">
-            {protectedApps.length} apps
+          <p className="mt-2 font-mono text-3xl font-bold text-white tabular-nums">
+            {protectedApps.length} <span className="text-sm font-sans font-normal text-slate-400">app{protectedApps.length === 1 ? '' : 's'}</span>
           </p>
-          <p className="mt-1 text-xs text-slate-400">
-            Skipped during cache clear & background close
+          <p className="mt-1 text-xs text-slate-300">
+            Never cleared or closed on boost
           </p>
-        </div>
-        <div className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-5">
-          <p className="text-xs text-slate-400">Restricted during game</p>
-          <p className="mt-1 font-mono text-2xl font-bold text-sky-400 tabular-nums">
-            {restrictedRuleApps.length} apps
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFilter('restricted')}
+          className={`text-left rounded-2xl p-5 border transition-all cursor-pointer ${
+            filter === 'restricted'
+              ? 'bg-[#11212E] border-sky-500 ring-2 ring-sky-500/30 shadow-lg shadow-sky-500/10'
+              : 'bg-[#13171D] border-white/[0.08] hover:border-sky-500/50 hover:bg-[#121B24]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-sky-400 font-semibold">
+              <Lock className="w-4 h-4 shrink-0" />
+              <span>Restricted in Game</span>
+            </div>
+            <span className="text-[10px] uppercase font-bold tracking-wider text-sky-400/80">
+              {filter === 'restricted' ? 'Viewing' : 'Tap to view'}
+            </span>
+          </div>
+          <p className="mt-2 font-mono text-3xl font-bold text-sky-400 tabular-nums">
+            {restrictedRuleApps.length} <span className="text-sm font-sans font-normal text-slate-400">app{restrictedRuleApps.length === 1 ? '' : 's'}</span>
           </p>
-          <p className="mt-1 font-mono text-xs text-slate-400 tabular-nums">
+          <p className="mt-1 font-mono text-xs text-slate-300 tabular-nums">
             ~{restrictedRamMb} MB saved · Returns normal on exit
           </p>
-        </div>
-        <div className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-5">
-          <p className="text-xs text-slate-400">Currently running (non-system)</p>
-          <p className="mt-1 font-mono text-2xl font-bold text-white tabular-nums">
-            {runningApps.length} apps
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFilter('running')}
+          className={`text-left rounded-2xl p-5 border transition-all cursor-pointer ${
+            filter === 'running'
+              ? 'bg-[#1A212B] border-white/50 ring-2 ring-white/20 shadow-lg shadow-white/5'
+              : 'bg-[#13171D] border-white/[0.08] hover:border-white/[0.25]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-slate-300 font-semibold">Currently Running</p>
+            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400">
+              {filter === 'running' ? 'Viewing' : 'Tap to view'}
+            </span>
+          </div>
+          <p className="mt-2 font-mono text-3xl font-bold text-white tabular-nums">
+            {runningApps.length} <span className="text-sm font-sans font-normal text-slate-400">app{runningApps.length === 1 ? '' : 's'}</span>
           </p>
           <p className="mt-1 font-mono text-xs text-slate-400 tabular-nums">
-            {runningRamMb} MB active load
+            {runningRamMb} MB active non-system load
           </p>
-        </div>
+        </button>
       </section>
 
       {showAdd && (
@@ -393,9 +460,9 @@ export function BackgroundAppsView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex flex-wrap rounded-xl bg-[#13171D] border border-white/[0.08] p-1">
           {[
-            { id: 'running' as const, label: `Running (${runningApps.length})` },
             { id: 'protected' as const, label: `Protected (${protectedApps.length})` },
             { id: 'restricted' as const, label: `Restricted (${restrictedRuleApps.length})` },
+            { id: 'running' as const, label: `Running (${runningApps.length})` },
             { id: 'social' as const, label: `Social (${runningSocialApps.length})` },
             { id: 'stopped' as const, label: `Stopped (${stoppedApps.length})` },
           ].map((tab) => (
@@ -404,7 +471,13 @@ export function BackgroundAppsView({
               type="button"
               onClick={() => setFilter(tab.id)}
               className={`min-h-[36px] rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                filter === tab.id ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-slate-200'
+                filter === tab.id
+                  ? tab.id === 'protected'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    : tab.id === 'restricted'
+                      ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                      : 'bg-white/[0.12] text-white'
+                  : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               {tab.label}
@@ -423,6 +496,63 @@ export function BackgroundAppsView({
           </button>
         )}
       </div>
+
+      {/* Contextual Filter Banners */}
+      {filter === 'protected' && (
+        <div className="rounded-2xl bg-[#112119] border border-emerald-500/35 p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-sm font-semibold text-white">
+                  Showing {protectedApps.length} Protected App{protectedApps.length === 1 ? '' : 's'}
+                </h3>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  These apps are completely shielded: A2 Tune will <strong className="text-white">never clear their cache</strong> and will <strong className="text-white">never force-stop them</strong> during game boost. (System apps and active games are also permanently protected).
+                </p>
+              </div>
+            </div>
+            {onOpenAppPicker && (
+              <button
+                type="button"
+                onClick={() => onOpenAppPicker('all')}
+                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-semibold text-[#0B0D10] hover:bg-emerald-400 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center shadow-xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Protect More Apps
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {filter === 'restricted' && (
+        <div className="rounded-2xl bg-[#0F1E2B] border border-sky-500/35 p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <Lock className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-sm font-semibold text-white">
+                  Showing {restrictedRuleApps.length} Restricted App{restrictedRuleApps.length === 1 ? '' : 's'}
+                </h3>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  When any library game opens, A2 Tune restricts background execution and closes these apps to free ~{restrictedRamMb} MB of RAM for the game. When you exit the game, they automatically return to normal.
+                </p>
+              </div>
+            </div>
+            {onOpenAppPicker && (
+              <button
+                type="button"
+                onClick={() => onOpenAppPicker('all')}
+                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 text-xs font-semibold text-[#0B0D10] hover:bg-sky-400 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center shadow-xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Restrict More Apps
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* App Rows */}
       <section className="rounded-2xl bg-[#13171D] border border-white/[0.08] divide-y divide-white/[0.06]">

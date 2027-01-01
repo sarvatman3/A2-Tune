@@ -9,11 +9,13 @@ import { BackgroundAppsView } from './components/BackgroundAppsView';
 import { CommandsView } from './components/CommandsView';
 import { ResearchView } from './components/ResearchView';
 import { VivoGameOverlay } from './components/VivoGameOverlay';
+import { InstalledAppsModal } from './components/InstalledAppsModal';
 import {
   clearNonSystemCacheViaShizuku,
   closeBackgroundAppsViaShizuku,
   DetectedThirdPartyApp,
   isNativeAndroid,
+  listThirdPartyAppsViaShizuku,
   runShizukuCommand,
   setDoNotDisturbViaShizuku,
   syncNativeBoosterConfig,
@@ -125,6 +127,11 @@ export default function App() {
   const [exitNotice, setExitNotice] = useState<string | null>(null);
   const [launchClosedAppNames, setLaunchClosedAppNames] = useState<string[]>([]);
   const [preLaunchRunningIds, setPreLaunchRunningIds] = useState<string[]>([]);
+
+  const [installedApps, setInstalledApps] = useState<DetectedThirdPartyApp[]>([]);
+  const [isAppPickerOpen, setIsAppPickerOpen] = useState(false);
+  const [pickerInitialFilter, setPickerInitialFilter] = useState<'all' | 'games' | 'protected' | 'restricted' | 'unadded'>('all');
+  const [isScanningApps, setIsScanningApps] = useState(false);
 
   const activeGame = useMemo(
     () => games.find((g) => g.id === activeGameId) ?? games[0] ?? null,
@@ -258,16 +265,27 @@ export default function App() {
 
   const handleMergeDetectedApps = (detected: DetectedThirdPartyApp[]) => {
     setBgApps((prev) => {
-      const byPkg = new Map(prev.map((item) => [item.packageName, item]));
+      const byPkg = new Map(prev.map((item) => [item.packageName.toLowerCase(), item]));
       const updated = prev.map((item) => {
-        const found = detected.find((d) => d.packageName === item.packageName);
-        return found ? { ...item, running: found.running } : item;
+        const found = detected.find(
+          (d) => d.packageName.toLowerCase() === item.packageName.toLowerCase(),
+        );
+        return found
+          ? {
+              ...item,
+              running: found.running,
+              name: found.name && found.name.trim().length > 0 ? found.name : item.name,
+            }
+          : item;
       });
       const added: BackgroundAppEntry[] = [];
       for (const d of detected) {
-        if (!byPkg.has(d.packageName)) {
+        if (!byPkg.has(d.packageName.toLowerCase())) {
           const tail = d.packageName.split('.').pop() || d.packageName;
-          const prettyName = tail.charAt(0).toUpperCase() + tail.slice(1);
+          const prettyName =
+            d.name && d.name.trim().length > 0
+              ? d.name.trim()
+              : tail.charAt(0).toUpperCase() + tail.slice(1);
           added.push({
             id: `scan-${d.packageName}`,
             name: prettyName,
@@ -282,6 +300,110 @@ export default function App() {
       }
       return [...updated, ...added];
     });
+  };
+
+  // Warm up installed apps list on initial mount
+  useEffect(() => {
+    let mounted = true;
+    void listThirdPartyAppsViaShizuku().then((detected) => {
+      if (mounted && Array.isArray(detected) && detected.length > 0) {
+        setInstalledApps(detected);
+        handleMergeDetectedApps(detected);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const handleOpenAppPicker = (
+    filter: 'all' | 'games' | 'protected' | 'restricted' | 'unadded' = 'all',
+  ) => {
+    setPickerInitialFilter(filter);
+    setIsAppPickerOpen(true);
+  };
+
+  const handleAddGameFromApp = (app: { name: string; packageName: string }) => {
+    if (games.some((g) => g.packageName.toLowerCase() === app.packageName.toLowerCase())) {
+      return;
+    }
+    const newGame: GameEntry = {
+      id: `game-${Date.now()}`,
+      name: app.name,
+      packageName: app.packageName,
+      genre: 'Game',
+      recommendedMode: 'balanced',
+      selectedMode: 'balanced',
+      downscaleFactor: MODE_PROFILES.balanced.defaultScale,
+      targetFps: 60,
+      orientation: 'landscape',
+      notes: 'Added from installed apps on Redmi A2.',
+    };
+    setGames((prev) => [...prev, newGame]);
+    setActiveGameId(newGame.id);
+  };
+
+  const handleToggleProtectedFromPicker = (
+    pkgOrId: string,
+    appInfo?: { name: string; packageName: string },
+  ) => {
+    const existing = bgApps.find(
+      (a) =>
+        a.id === pkgOrId ||
+        a.packageName.toLowerCase() === (appInfo?.packageName || pkgOrId).toLowerCase(),
+    );
+    if (existing) {
+      handleToggleProtected(existing.id);
+    } else if (appInfo) {
+      const newEntry: BackgroundAppEntry = {
+        id: `bg-${Date.now()}`,
+        name: appInfo.name,
+        packageName: appInfo.packageName,
+        category: 'utility',
+        ramMb: 85,
+        running: false,
+        restrictDuringGame: false,
+        protectedFromCleanup: true,
+      };
+      setBgApps((prev) => [newEntry, ...prev]);
+    }
+  };
+
+  const handleToggleRestrictFromPicker = (
+    pkgOrId: string,
+    appInfo?: { name: string; packageName: string },
+  ) => {
+    const existing = bgApps.find(
+      (a) =>
+        a.id === pkgOrId ||
+        a.packageName.toLowerCase() === (appInfo?.packageName || pkgOrId).toLowerCase(),
+    );
+    if (existing) {
+      handleToggleRestrictDuringGame(existing.id);
+    } else if (appInfo) {
+      const newEntry: BackgroundAppEntry = {
+        id: `bg-${Date.now()}`,
+        name: appInfo.name,
+        packageName: appInfo.packageName,
+        category: 'utility',
+        ramMb: 85,
+        running: false,
+        restrictDuringGame: true,
+        protectedFromCleanup: false,
+      };
+      setBgApps((prev) => [newEntry, ...prev]);
+    }
+  };
+
+  const handleRescanApps = async () => {
+    setIsScanningApps(true);
+    try {
+      const detected = await listThirdPartyAppsViaShizuku();
+      setInstalledApps(detected);
+      handleMergeDetectedApps(detected);
+    } finally {
+      setIsScanningApps(false);
+    }
   };
 
   const handleSelectMode = (nextMode: BoostModeId) => {
@@ -586,6 +708,8 @@ export default function App() {
             onUpdateGame={handleUpdateGame}
             onAddGame={handleAddGame}
             onRemoveGame={handleRemoveGame}
+            onOpenAppPicker={() => handleOpenAppPicker('all')}
+            installedAppsCount={installedApps.length}
           />
         )}
 
@@ -602,6 +726,8 @@ export default function App() {
             onRestoreAll={handleRestoreAllBgApps}
             onAddApp={handleAddBgApp}
             onMergeDetectedApps={handleMergeDetectedApps}
+            onOpenAppPicker={(initialFilter) => handleOpenAppPicker(initialFilter || 'all')}
+            installedAppsCount={installedApps.length}
           />
         )}
 
@@ -681,6 +807,21 @@ export default function App() {
           onClose={handleCloseGame}
         />
       )}
+
+      {/* Installed Apps Scanner & Library Manager Modal */}
+      <InstalledAppsModal
+        isOpen={isAppPickerOpen}
+        onClose={() => setIsAppPickerOpen(false)}
+        installedApps={installedApps}
+        games={games}
+        bgApps={bgApps}
+        onAddGameFromApp={handleAddGameFromApp}
+        onToggleProtectedApp={handleToggleProtectedFromPicker}
+        onToggleRestrictApp={handleToggleRestrictFromPicker}
+        onRescan={handleRescanApps}
+        isScanning={isScanningApps}
+        initialFilter={pickerInitialFilter}
+      />
     </div>
   );
 }

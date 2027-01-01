@@ -21,6 +21,7 @@ import { BackgroundAppEntry, BoostModeId, GameEntry, RefreshTarget, TunerSetting
 import { MODE_ORDER, MODE_PROFILES } from '../data/profiles';
 import {
   clearNonSystemCacheViaShizuku,
+  clearRamAndCacheNative,
   isNativeAndroid,
   setDoNotDisturbViaShizuku,
 } from '../utils/shizukuBridge';
@@ -231,12 +232,14 @@ export function VivoGameOverlay({
         exiting: false,
       });
 
-      // Stage 2 (1.5–3.2s): Non-system cache memory cleared
+      // Stage 2 (1.5–3.2s): Non-system cache memory (+ optional RAM) cleared
       const t2 = window.setTimeout(() => {
         setCapsuleState({
           key: 2,
-          title: 'All apps cache memory cleared',
-          detail: `Freed ~${initialProfile.cacheClearedMb} MB · Non-system only${protectedCount > 0 ? ` · ${protectedCount} protected skipped` : ''}`,
+          title: settings.clearRamOnBoost ? 'Cache & RAM cleared' : 'Cache memory cleared',
+          detail: settings.clearRamOnBoost
+            ? `~${initialProfile.cacheClearedMb} MB cache · BG RAM trimmed${protectedCount > 0 ? ` · ${protectedCount} protected kept` : ''}`
+            : `Freed ~${initialProfile.cacheClearedMb} MB · Non-system only${protectedCount > 0 ? ` · ${protectedCount} protected skipped` : ''}`,
           stageIndex: 1,
           totalStages: 3,
           accentColor: '#38BDF8',
@@ -491,13 +494,19 @@ export function VivoGameOverlay({
       .filter((a) => a.protectedFromCleanup)
       .map((a) => a.packageName);
     if (isNativeAndroid()) {
-      void clearNonSystemCacheViaShizuku(game.packageName, protectedPkgs);
+      if (settings.clearRamOnBoost) {
+        void clearRamAndCacheNative(game.packageName, protectedPkgs);
+      } else {
+        void clearNonSystemCacheViaShizuku(game.packageName, protectedPkgs);
+      }
     }
     const extra = mode === 'monster' ? 64 : mode === 'balanced' ? 48 : 32;
     setBonusRamMb(extra);
     showPrompt(
-      'Non-system cache cleared',
-      `Freed ~${profile.cacheClearedMb + extra} MB · ${protectedPkgs.length} protected & system skipped`,
+      settings.clearRamOnBoost ? 'Cache & RAM cleared' : 'Non-system cache cleared',
+      settings.clearRamOnBoost
+        ? `Freed ~${profile.cacheClearedMb + extra} MB · BG RAM trimmed · ${protectedPkgs.length} protected kept`
+        : `Freed ~${profile.cacheClearedMb + extra} MB · ${protectedPkgs.length} protected & system skipped`,
       '#38BDF8',
     );
   };
@@ -863,7 +872,9 @@ export function VivoGameOverlay({
         <div className="flex h-8 w-8 items-center justify-center rounded-md bg-emerald-500/20 border border-emerald-400/30 text-emerald-400">
           <Trash2 className="w-4 h-4" />
         </div>
-        <span className="text-[10px] font-semibold text-white leading-tight">Clear Cache</span>
+        <span className="text-[10px] font-semibold text-white leading-tight">
+          {settings.clearRamOnBoost ? 'Cache + RAM' : 'Clear Cache'}
+        </span>
       </button>
 
       <button

@@ -2628,6 +2628,16 @@
       }
     }
 
+    .hover\:bg-emerald-500\/30:hover {
+      background-color: #00bb7f4d;
+    }
+
+    @supports (color: color-mix(in lab, red, red)) {
+      .hover\:bg-emerald-500\/30:hover {
+        background-color: color-mix(in oklab, var(--color-emerald-500) 30%, transparent);
+      }
+    }
+
     .hover\:bg-sky-400:hover {
       background-color: var(--color-sky-400);
     }

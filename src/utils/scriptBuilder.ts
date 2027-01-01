@@ -36,7 +36,7 @@ export function buildClearNonSystemCacheCommand(
   prefixAdb: boolean,
 ): string {
   const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages].join(' ');
-  const inner = `SKIP="${skipList}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`;
+  const inner = `(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null); SKIP="${skipList}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`;
   return prefixAdb ? `adb shell '${inner}'` : inner;
 }
 
@@ -72,7 +72,8 @@ export function buildAutoLifecycleCommands(
     settings.blockNotificationsDnd
       ? `cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1`
       : '# Do Not Disturb notification blocking is OFF',
-    `# Stage 2: Clear non-system apps cache (skipping active game, system apps & protected list)`,
+    `# Stage 2: Trim internal caches via PackageManager & clear external caches (never pm clear; skips system/active/protected ext.)`,
+    `(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null)`,
     `SKIP="$ACTIVE_PKG ${protectedList}"`,
     `for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`,
     `# Stage 3: Close running non-system background apps (skipping active game, system apps & protected list)`,

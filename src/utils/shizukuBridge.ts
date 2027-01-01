@@ -5,6 +5,9 @@ export interface ShizukuStatus {
   shizukuAvailable: boolean;
   shizukuGranted: boolean;
   overlayGranted: boolean;
+  usageStatsGranted?: boolean;
+  writeSecureGranted?: boolean;
+  standaloneReady?: boolean;
   watcherEnabled: boolean;
   watcherRunning: boolean;
   activeGamePackage: string | null;
@@ -16,10 +19,28 @@ export interface DetectedThirdPartyApp {
   running: boolean;
 }
 
+export interface ClearRamAndCacheResult {
+  usedShizuku: boolean;
+  stoppedCount: number;
+  freedRamMb: number;
+  freedCacheMb: number;
+  availableRamMb: number;
+}
+
 interface ShizukuBridgeNativePlugin {
   getStatus(): Promise<ShizukuStatus>;
   requestPermission(): Promise<{ granted: boolean }>;
-  grantOverlayViaShizuku(): Promise<{ overlayGranted: boolean; output: string }>;
+  grantOverlayViaShizuku(): Promise<{
+    overlayGranted: boolean;
+    usageStatsGranted?: boolean;
+    writeSecureGranted?: boolean;
+    standaloneReady?: boolean;
+    output: string;
+  }>;
+  clearRamAndCache(options: {
+    activeGamePackage: string;
+    protectedPackages: string[];
+  }): Promise<ClearRamAndCacheResult>;
   runCommand(options: { command: string }): Promise<{ output: string; ok: boolean }>;
   listThirdPartyApps(): Promise<{ apps: DetectedThirdPartyApp[] }>;
   syncConfig(options: {
@@ -32,6 +53,7 @@ interface ShizukuBridgeNativePlugin {
     forceGpuRendering: boolean;
     disableHwOverlays: boolean;
     blockNotificationsDnd: boolean;
+    clearRamOnBoost: boolean;
     showFps: boolean;
     showRam: boolean;
     showCpuTemp: boolean;
@@ -60,11 +82,32 @@ export async function requestShizukuPermission(): Promise<boolean> {
   return res.granted;
 }
 
-export async function grantOverlayViaShizuku(): Promise<{ overlayGranted: boolean; output: string }> {
+export async function grantOverlayViaShizuku(): Promise<{
+  overlayGranted: boolean;
+  usageStatsGranted?: boolean;
+  writeSecureGranted?: boolean;
+  standaloneReady?: boolean;
+  output: string;
+}> {
   if (!isNativeAndroid()) {
     return { overlayGranted: false, output: 'Available inside the Android APK.' };
   }
   return ShizukuBridgeNative.grantOverlayViaShizuku();
+}
+
+export async function clearRamAndCacheNative(
+  activeGamePackage: string,
+  protectedPackages: string[],
+): Promise<ClearRamAndCacheResult | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await ShizukuBridgeNative.clearRamAndCache({
+      activeGamePackage,
+      protectedPackages,
+    });
+  } catch {
+    return null;
+  }
 }
 
 export async function runShizukuCommand(command: string): Promise<{ output: string; ok: boolean }> {
@@ -88,7 +131,7 @@ export async function clearNonSystemCacheViaShizuku(
   const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages]
     .filter((p) => /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(p))
     .join(' ');
-  const cmd = `SKIP="${skipList}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`;
+  const cmd = `(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null); SKIP="${skipList}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`;
   return runShizukuCommand(cmd);
 }
 
@@ -149,6 +192,7 @@ export async function syncNativeBoosterConfig(params: {
     forceGpuRendering: params.settings.forceGpuRendering,
     disableHwOverlays: params.settings.disableHwOverlays,
     blockNotificationsDnd: params.settings.blockNotificationsDnd,
+    clearRamOnBoost: params.settings.clearRamOnBoost ?? true,
     showFps: params.settings.showFps,
     showRam: params.settings.showRam,
     showCpuTemp: params.settings.showCpuTemp,

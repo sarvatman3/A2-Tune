@@ -12,6 +12,7 @@ import { VivoGameOverlay } from './components/VivoGameOverlay';
 import { InstalledAppsModal } from './components/InstalledAppsModal';
 import {
   clearNonSystemCacheViaShizuku,
+  clearRamAndCacheNative,
   closeBackgroundAppsViaShizuku,
   DetectedThirdPartyApp,
   isNativeAndroid,
@@ -38,6 +39,7 @@ function getDefaultSettings(mode: BoostModeId): TunerSettings {
   const p = MODE_PROFILES[mode];
   return {
     autoBoostOnLaunch: true,
+    clearRamOnBoost: true,
     blockNotificationsDnd: false,
     forceGpuRendering: p.forceGpuRendering,
     disableHwOverlays: p.disableHwOverlays,
@@ -56,6 +58,7 @@ function getDefaultSettings(mode: BoostModeId): TunerSettings {
 function preserveUserPrefs(prev: TunerSettings): Partial<TunerSettings> {
   return {
     autoBoostOnLaunch: prev.autoBoostOnLaunch,
+    clearRamOnBoost: prev.clearRamOnBoost,
     blockNotificationsDnd: prev.blockNotificationsDnd,
     showFps: prev.showFps,
     showRam: prev.showRam,
@@ -489,8 +492,12 @@ export default function App() {
         void setDoNotDisturbViaShizuku(true);
       }
       if (settings.autoBoostOnLaunch) {
-        void clearNonSystemCacheViaShizuku(target.packageName, protectedPackages);
-        void closeBackgroundAppsViaShizuku(target.packageName, protectedPackages);
+        if (settings.clearRamOnBoost) {
+          void clearRamAndCacheNative(target.packageName, protectedPackages);
+        } else {
+          void clearNonSystemCacheViaShizuku(target.packageName, protectedPackages);
+          void closeBackgroundAppsViaShizuku(target.packageName, protectedPackages);
+        }
       }
       void setNativeWatcherEnabled(true);
       void launchNativeApp(target.packageName).then((launched) => {
@@ -706,6 +713,7 @@ export default function App() {
             runningBgCount={runningBgCount}
             restrictedBgCount={restrictedPackages.length}
             protectedBgCount={protectedPackages.length}
+            protectedPackages={protectedPackages}
             onLaunchGame={() => handleLaunchGame()}
           />
         )}

@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { ArrowRight, Battery, BatteryCharging, Check, Clock, Copy, Play } from 'lucide-react';
+import { ArrowRight, Battery, BatteryCharging, Check, Clock, Copy, Play, Trash2 } from 'lucide-react';
 import { BoostModeId, GameEntry, RefreshTarget, TunerSettings } from '../types';
 import { MODE_ORDER, MODE_PROFILES, REDMI_A2_SPECS } from '../data/profiles';
 import { useDeviceTelemetry } from '../utils/useDeviceTelemetry';
+import { clearRamAndCacheNative, isNativeAndroid } from '../utils/shizukuBridge';
 import { AllocationRing } from './AllocationRing';
 import { FramePacingCanvas } from './FramePacingCanvas';
 
@@ -24,6 +25,7 @@ interface BoosterViewProps {
   runningBgCount: number;
   restrictedBgCount: number;
   protectedBgCount: number;
+  protectedPackages: string[];
   onLaunchGame: () => void;
 }
 
@@ -51,10 +53,39 @@ export function BoosterView({
   runningBgCount,
   restrictedBgCount,
   protectedBgCount,
+  protectedPackages,
   onLaunchGame,
 }: BoosterViewProps) {
   const [liveFps, setLiveFps] = useState<number>(settings.refreshTarget);
+  const [cleaningNow, setCleaningNow] = useState(false);
+  const [cleanMessage, setCleanMessage] = useState<string | null>(null);
   const telemetry = useDeviceTelemetry();
+
+  const handleQuickCleanRamAndCache = async () => {
+    setCleaningNow(true);
+    setCleanMessage(null);
+    try {
+      if (isNativeAndroid()) {
+        const res = await clearRamAndCacheNative(
+          activeGame?.packageName ?? '',
+          protectedPackages,
+        );
+        if (res) {
+          setCleanMessage(
+            res.usedShizuku
+              ? `Cleared ${res.freedCacheMb} MB cache · +${res.freedRamMb} MB RAM (${res.availableRamMb} MB free)`
+              : `Freed ${res.freedRamMb} MB RAM (No-Shizuku mode · ${res.stoppedCount} apps trimmed)`,
+          );
+        } else {
+          setCleanMessage('Cleanup finished.');
+        }
+      } else {
+        setCleanMessage('Preview mode — install APK to trim real Android RAM & cache.');
+      }
+    } finally {
+      setCleaningNow(false);
+    }
+  };
   const profile = MODE_PROFILES[mode];
   const totalRam = 2048;
   const osPct = (profile.ramOsMb / totalRam) * 100;
@@ -327,6 +358,25 @@ export function BoosterView({
                 </p>
               </div>
             </div>
+
+            <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between border-t border-white/[0.06] pt-4">
+              <p className="text-xs text-slate-400">
+                {cleanMessage ? (
+                  <span className="text-emerald-300">{cleanMessage}</span>
+                ) : (
+                  'Trims cache + frees background RAM (protected & system apps skipped).'
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleQuickCleanRamAndCache()}
+                disabled={cleaningNow}
+                className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {cleaningNow ? 'Clearing...' : 'Clear Cache + RAM'}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -430,7 +480,12 @@ export function BoosterView({
             {
               key: 'autoBoostOnLaunch' as const,
               title: 'Auto-boost when opening added games',
-              desc: 'Shows the Vivo bottom capsule: A2 Tune activated -> Cache cleared -> Background apps closed -> auto-hide.',
+              desc: 'Shows the Vivo bottom capsule: A2 Tune activated -> Cache & RAM cleared -> Background apps checked -> auto-hide.',
+            },
+            {
+              key: 'clearRamOnBoost' as const,
+              title: 'Clear RAM along with cache',
+              desc: 'Frees background app RAM on boost and inside the sidebar (works even without Shizuku after one-time grant; skips protected & system apps).',
             },
             {
               key: 'blockNotificationsDnd' as const,

@@ -12246,7 +12246,7 @@ function buildRestoreNonSystemCommand(prefixAdb) {
 	return prefixAdb ? `adb shell '${inner}'` : inner;
 }
 function buildClearNonSystemCacheCommand(activeGamePkg, protectedPackages, prefixAdb) {
-	const inner = `SKIP="${[
+	const inner = `(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null); SKIP="${[
 		activeGamePkg,
 		"com.a2tune.booster",
 		...protectedPackages
@@ -12286,7 +12286,8 @@ while true; do
 		`device_config put game_overlay "$ACTIVE_PKG" mode=${profile.androidOverlayMode},downscaleFactor=${scale},fps=${fps}`,
 		`cmd power set-fixed-performance-mode-enabled ${profile.fixedPerfMode ? "true" : "false"}`,
 		settings.blockNotificationsDnd ? `cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1` : "# Do Not Disturb notification blocking is OFF",
-		`# Stage 2: Clear non-system apps cache (skipping active game, system apps & protected list)`,
+		`# Stage 2: Trim internal caches via PackageManager & clear external caches (never pm clear; skips system/active/protected ext.)`,
+		`(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null)`,
 		`SKIP="$ACTIVE_PKG ${protectedList}"`,
 		`for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`,
 		`# Stage 3: Close running non-system background apps (skipping active game, system apps & protected list)`,
@@ -12505,1141 +12506,6 @@ function useDeviceTelemetry() {
 		batteryPercent,
 		batteryCharging
 	};
-}
-// node_modules/react/cjs/react-jsx-runtime.production.js
-/**
-* @license React
-* react-jsx-runtime.production.js
-*
-* Copyright (c) Meta Platforms, Inc. and affiliates.
-*
-* This source code is licensed under the MIT license found in the
-* LICENSE file in the root directory of this source tree.
-*/
-var require_react_jsx_runtime_production = /* @__PURE__ */ __commonJSMin(((exports) => {
-	var REACT_ELEMENT_TYPE = Symbol.for("react.transitional.element");
-	function jsxProd(type, config, maybeKey) {
-		var key = null;
-		void 0 !== maybeKey && (key = "" + maybeKey);
-		void 0 !== config.key && (key = "" + config.key);
-		if ("key" in config) {
-			maybeKey = {};
-			for (var propName in config) "key" !== propName && (maybeKey[propName] = config[propName]);
-		} else maybeKey = config;
-		config = maybeKey.ref;
-		return {
-			$$typeof: REACT_ELEMENT_TYPE,
-			type,
-			key,
-			ref: void 0 !== config ? config : null,
-			props: maybeKey
-		};
-	}
-	exports.Fragment = Symbol.for("react.fragment");
-	exports.jsx = jsxProd;
-	exports.jsxs = jsxProd;
-}));
-// src/components/AllocationRing.tsx
-var import_jsx_runtime = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
-	module.exports = require_react_jsx_runtime_production();
-})))();
-function AllocationRing({ label, sublabel, percent, clockRange, accentHex, accentTextClass }) {
-	const size = 128;
-	const strokeWidth = 9;
-	const radius = 59.5;
-	const circumference = 2 * Math.PI * radius;
-	const dashOffset = circumference * (1 - percent / 100);
-	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-		className: "flex flex-col items-center gap-3",
-		children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-			className: "relative flex items-center justify-center",
-			style: {
-				width: size,
-				height: size
-			},
-			children: [/* @__PURE__ */ import_jsx_runtime.jsxs("svg", {
-				width: size,
-				height: size,
-				viewBox: `0 0 ${size} ${size}`,
-				className: "-rotate-90",
-				"aria-hidden": "true",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsx("circle", {
-					cx: size / 2,
-					cy: size / 2,
-					r: radius,
-					fill: "none",
-					stroke: "rgba(255,255,255,0.09)",
-					strokeWidth
-				}), /* @__PURE__ */ import_jsx_runtime.jsx("circle", {
-					cx: size / 2,
-					cy: size / 2,
-					r: radius,
-					fill: "none",
-					stroke: accentHex,
-					strokeWidth,
-					strokeLinecap: "round",
-					strokeDasharray: circumference,
-					strokeDashoffset: dashOffset,
-					style: { transition: "stroke-dashoffset 280ms cubic-bezier(0.16, 1, 0.3, 1), stroke 220ms ease" }
-				})]
-			}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "absolute inset-0 flex flex-col items-center justify-center text-center",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-					className: `font-mono text-2xl font-semibold tabular-nums leading-none ${accentTextClass}`,
-					children: [percent, "%"]
-				}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-					className: "mt-1 text-[11px] font-medium text-slate-400",
-					children: label
-				})]
-			})]
-		}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-			className: "text-center",
-			children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-				className: "text-xs font-medium text-slate-200",
-				children: sublabel
-			}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-				className: "mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums",
-				children: clockRange
-			})]
-		})]
-	});
-}
-// src/components/FramePacingCanvas.tsx
-function FramePacingCanvas({ targetFps, accentHex, onFpsChange }) {
-	const canvasRef = import_react.useRef(null);
-	const [running, setRunning] = import_react.useState(true);
-	const [measuredFps, setMeasuredFps] = import_react.useState(0);
-	const [frameTimeMs, setFrameTimeMs] = import_react.useState(0);
-	import_react.useEffect(() => {
-		const canvas = canvasRef.current;
-		if (!canvas) return;
-		const ctx = canvas.getContext("2d");
-		if (!ctx) return;
-		let rafId = 0;
-		let lastTime = performance.now();
-		let sampleStart = lastTime;
-		let frameCount = 0;
-		let lastDrawTime = lastTime;
-		let xPos = 24;
-		let direction = 1;
-		const history = [];
-		const targetIntervalMs = 1e3 / targetFps;
-		const render = (now) => {
-			if (!running) return;
-			const rawDt = now - lastTime;
-			lastTime = now;
-			const sinceDraw = now - lastDrawTime;
-			if (sinceDraw >= targetIntervalMs - 1.5) {
-				const dtSec = Math.min(sinceDraw / 1e3, .08);
-				const dpr = Math.min(window.devicePixelRatio || 1, 2);
-				const width = canvas.clientWidth;
-				const height = canvas.clientHeight;
-				if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-					canvas.width = Math.round(width * dpr);
-					canvas.height = Math.round(height * dpr);
-				}
-				ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-				ctx.clearRect(0, 0, width, height);
-				ctx.strokeStyle = "rgba(255,255,255,0.06)";
-				ctx.lineWidth = 1;
-				for (let i = 1; i <= 3; i++) {
-					const y = height / 4 * i;
-					ctx.beginPath();
-					ctx.moveTo(0, y);
-					ctx.lineTo(width, y);
-					ctx.stroke();
-				}
-				const pad = 20;
-				xPos += direction * 220 * dtSec;
-				if (xPos > width - pad) {
-					xPos = width - pad;
-					direction = -1;
-				} else if (xPos < pad) {
-					xPos = pad;
-					direction = 1;
-				}
-				history.push(Math.min(sinceDraw, 50));
-				if (history.length > 64) history.shift();
-				ctx.strokeStyle = accentHex;
-				ctx.globalAlpha = .55;
-				ctx.lineWidth = 1.5;
-				ctx.beginPath();
-				history.forEach((ms, idx) => {
-					const hx = idx / 63 * width;
-					const hy = height - 8 - ms / 50 * (height * .42);
-					if (idx === 0) ctx.moveTo(hx, hy);
-					else ctx.lineTo(hx, hy);
-				});
-				ctx.stroke();
-				ctx.globalAlpha = 1;
-				const trackY = 26;
-				ctx.strokeStyle = "rgba(255,255,255,0.12)";
-				ctx.lineWidth = 2;
-				ctx.beginPath();
-				ctx.moveTo(pad, trackY);
-				ctx.lineTo(width - pad, trackY);
-				ctx.stroke();
-				ctx.fillStyle = accentHex;
-				ctx.beginPath();
-				ctx.arc(xPos, trackY, 7, 0, Math.PI * 2);
-				ctx.fill();
-				lastDrawTime = now;
-				frameCount += 1;
-			}
-			if (now - sampleStart >= 500) {
-				const elapsed = (now - sampleStart) / 1e3;
-				const fps = Math.round(frameCount / elapsed);
-				setMeasuredFps(fps);
-				setFrameTimeMs(Number(rawDt.toFixed(1)));
-				onFpsChange?.(fps);
-				frameCount = 0;
-				sampleStart = now;
-			}
-			rafId = requestAnimationFrame(render);
-		};
-		rafId = requestAnimationFrame(render);
-		return () => cancelAnimationFrame(rafId);
-	}, [
-		running,
-		targetFps,
-		accentHex,
-		onFpsChange
-	]);
-	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-		className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-5",
-		children: [
-			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "flex items-start justify-between gap-4",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
-					className: "text-sm font-semibold text-white",
-					children: "Live frame-pacing test"
-				}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-					className: "mt-1 text-xs text-slate-400",
-					children: [
-						"Real browser loop previewing ",
-						targetFps,
-						" Hz pacing on this screen."
-					]
-				})] }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-					type: "button",
-					onClick: () => setRunning((prev) => !prev),
-					className: "min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-white/[0.07] px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-white/[0.12] transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-					children: running ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Square, { className: "w-3 h-3 fill-current" }), "Pause"] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-3 h-3 fill-current" }), "Run"] })
-				})]
-			}),
-			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-				className: "mt-4 overflow-hidden rounded-xl bg-[#0B0D10] border border-white/[0.06]",
-				children: /* @__PURE__ */ import_jsx_runtime.jsx("canvas", {
-					ref: canvasRef,
-					className: "block h-[108px] w-full",
-					"aria-label": `Frame pacing preview running at target ${targetFps} frames per second`
-				})
-			}),
-			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-					className: "flex items-center gap-2 font-mono tabular-nums",
-					children: [
-						/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-							className: "text-slate-200",
-							children: running ? `${measuredFps} FPS` : "Paused"
-						}),
-						/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-							"aria-hidden": "true",
-							children: "·"
-						}),
-						/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: running ? `${frameTimeMs} ms frame` : "—" })
-					]
-				}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-					className: "font-mono tabular-nums text-slate-400",
-					children: [
-						"Target ",
-						(1e3 / targetFps).toFixed(1),
-						" ms"
-					]
-				})]
-			})
-		]
-	});
-}
-// src/components/BoosterView.tsx
-var REFRESH_OPTIONS = [
-	{
-		value: 30,
-		label: "30 Hz",
-		note: "Coolest"
-	},
-	{
-		value: 45,
-		label: "45 Hz",
-		note: "Steady"
-	},
-	{
-		value: 60,
-		label: "60 Hz",
-		note: "Panel max"
-	}
-];
-function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onSelectMode, activeGame, games, onSelectGame, settings, onUpdateSettings, onCopyQuickScript, copiedQuick, onOpenCommands, onOpenApps, runningBgCount, restrictedBgCount, protectedBgCount, onLaunchGame }) {
-	const [liveFps, setLiveFps] = import_react.useState(settings.refreshTarget);
-	const telemetry = useDeviceTelemetry();
-	const profile = MODE_PROFILES[mode];
-	const totalRam = 2048;
-	const osPct = profile.ramOsMb / totalRam * 100;
-	const bgPct = profile.ramBgMb / totalRam * 100;
-	const gamePct = profile.ramGameMb / totalRam * 100;
-	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-		className: "space-y-8",
-		children: [
-			exitNotice && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				role: "status",
-				className: "flex items-center justify-between gap-4 rounded-2xl bg-[#13171D] border border-emerald-500/35 px-4 py-3 text-xs text-slate-200",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: exitNotice }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-					type: "button",
-					onClick: onDismissExitNotice,
-					className: "text-slate-400 hover:text-white cursor-pointer shrink-0",
-					children: "Dismiss"
-				})]
-			}),
-			/* @__PURE__ */ import_jsx_runtime.jsxs("section", {
-				className: "flex flex-col gap-4 md:flex-row md:items-end md:justify-between",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
-					/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-						className: "text-xs font-medium text-slate-400",
-						children: [
-							REDMI_A2_SPECS.device,
-							/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-								"aria-hidden": "true",
-								className: "mx-2 text-slate-600",
-								children: "·"
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-								className: boosterActive ? profile.accentTextClass : "text-slate-300",
-								children: boosterActive ? `Booster active (${activeGame?.name})` : "Booster inactive · Standby"
-							})
-						]
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
-						className: "mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-white",
-						children: "Three modes, zero bloat."
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-						className: "mt-2 max-w-2xl text-sm sm:text-base text-slate-400 leading-relaxed",
-						children: "Booster stays inactive like normal until a library game opens. When a game closes, the booster turns inactive and restricted apps return to normal."
-					})
-				] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-					className: "flex flex-wrap items-center gap-3 shrink-0",
-					children: [
-						/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-							type: "button",
-							onClick: onLaunchGame,
-							className: "min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-[#0B0D10] transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer",
-							style: { backgroundColor: profile.accentHex },
-							children: [
-								/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-4 h-4 fill-current" }),
-								"Launch ",
-								activeGame?.name ?? "Game"
-							]
-						}),
-						/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-							type: "button",
-							onClick: onCopyQuickScript,
-							className: "min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white/[0.07] px-4 py-2.5 text-sm font-medium text-slate-100 hover:bg-white/[0.12] transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-							children: copiedQuick ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Check, { className: "w-4 h-4 text-emerald-400" }), "Copied"] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Copy, { className: "w-4 h-4" }), "Copy script"] })
-						}),
-						/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-							type: "button",
-							onClick: onOpenCommands,
-							className: "min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.05] px-4 py-2.5 text-sm font-medium text-slate-300 hover:bg-white/[0.1] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-							children: ["Commands", /* @__PURE__ */ import_jsx_runtime.jsx(ArrowRight, { className: "w-4 h-4" })]
-						})
-					]
-				})]
-			}),
-			/* @__PURE__ */ import_jsx_runtime.jsx("section", {
-				"aria-label": "Performance mode selector",
-				children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-					className: "grid grid-cols-1 gap-3 md:grid-cols-3",
-					children: MODE_ORDER.map((id) => {
-						const m = MODE_PROFILES[id];
-						const isSelected = id === mode;
-						return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-							type: "button",
-							onClick: () => onSelectMode(id),
-							"aria-pressed": isSelected,
-							className: `group relative flex flex-col justify-between rounded-2xl p-5 text-left transition-all duration-150 min-h-[144px] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${isSelected ? `bg-[#181D25] border ${m.accentBorderClass}` : "bg-[#13171D] border border-white/[0.07] hover:border-white/[0.16] hover:bg-[#161B22]"}`,
-							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "flex items-start justify-between gap-3 w-full",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
-									className: "text-xl font-semibold text-white tracking-tight",
-									children: m.label
-								}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-									className: `mt-0.5 text-xs font-medium ${isSelected ? m.accentTextClass : "text-slate-400"}`,
-									children: m.tagline
-								})] }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-									className: `font-mono text-xs font-medium tabular-nums ${isSelected ? m.accentTextClass : "text-slate-500"}`,
-									children: isSelected ? "Selected" : "Select"
-								})]
-							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "mt-5 flex items-baseline justify-between gap-4 border-t border-white/[0.06] pt-3.5 w-full",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "flex items-baseline gap-4 font-mono tabular-nums",
-									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-										className: "text-[11px] text-slate-400 block",
-										children: "CPU"
-									}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-										className: "text-lg font-semibold text-white",
-										children: [m.cpuPercent, "%"]
-									})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-										className: "text-[11px] text-slate-400 block",
-										children: "GPU"
-									}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-										className: "text-lg font-semibold text-white",
-										children: [m.gpuPercent, "%"]
-									})] })]
-								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "text-right text-xs text-slate-400",
-									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-										className: "block font-mono text-slate-200 tabular-nums",
-										children: [m.refreshTarget, " Hz"]
-									}), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: m.backgroundLabel })]
-								})]
-							})]
-						}, id);
-					})
-				})
-			}),
-			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-					className: "lg:col-span-7 flex flex-col gap-6",
-					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-6",
-						children: [
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("h3", {
-									className: "text-base font-semibold text-white",
-									children: [profile.label, " mode hardware target"]
-								}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-									className: "text-xs text-slate-400",
-									children: [
-										"Heat: ",
-										profile.thermalLevel,
-										" · Battery: ",
-										profile.batteryImpact
-									]
-								})]
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-								className: "mt-2 text-sm text-slate-400 leading-relaxed",
-								children: profile.summary
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "mt-7 grid grid-cols-1 gap-6 sm:grid-cols-3 py-2 items-center",
-								children: [
-									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-										className: "flex flex-col items-center gap-3",
-										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "flex h-[128px] w-[128px] flex-col items-center justify-center rounded-full border-[9px] border-white/[0.08] bg-[#0B0D10]/70 text-center",
-											children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-												className: "font-mono text-3xl font-semibold tabular-nums leading-none text-white",
-												children: liveFps
-											}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-												className: "mt-1 text-[11px] font-medium text-slate-400",
-												children: "Current FPS"
-											})]
-										}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "text-center",
-											children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-												className: "text-xs font-medium text-slate-200",
-												children: "Display pacing"
-											}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-												className: "mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums",
-												children: [
-													"Cap ",
-													settings.refreshTarget,
-													" Hz · 120 Hz touch"
-												]
-											})]
-										})]
-									}),
-									/* @__PURE__ */ import_jsx_runtime.jsx(AllocationRing, {
-										label: "CPU target",
-										sublabel: "Helio G36 · 8× A53",
-										percent: profile.cpuPercent,
-										clockRange: profile.cpuClockEst,
-										accentHex: profile.accentHex,
-										accentTextClass: profile.accentTextClass
-									}),
-									/* @__PURE__ */ import_jsx_runtime.jsx(AllocationRing, {
-										label: "GPU target",
-										sublabel: "PowerVR GE8320",
-										percent: profile.gpuPercent,
-										clockRange: profile.gpuClockEst,
-										accentHex: profile.accentHex,
-										accentTextClass: profile.accentTextClass
-									})
-								]
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "mt-5 grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-4 text-xs",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "flex items-center justify-between gap-2 rounded-xl bg-[#0B0D10]/70 border border-white/[0.06] px-3.5 py-2.5",
-									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-										className: "inline-flex items-center gap-1.5 text-slate-400",
-										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Clock, { className: "w-3.5 h-3.5 text-sky-400" }), "Current time"]
-									}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-										className: "font-mono font-semibold text-white tabular-nums",
-										children: telemetry.timeLabel
-									})]
-								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "flex items-center justify-between gap-2 rounded-xl bg-[#0B0D10]/70 border border-white/[0.06] px-3.5 py-2.5",
-									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-										className: "inline-flex items-center gap-1.5 text-slate-400",
-										children: [telemetry.batteryCharging ? /* @__PURE__ */ import_jsx_runtime.jsx(BatteryCharging, { className: "w-3.5 h-3.5 text-emerald-400" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Battery, { className: "w-3.5 h-3.5 text-emerald-400" }), "Battery"]
-									}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-										className: "font-mono font-semibold text-emerald-400 tabular-nums",
-										children: telemetry.batteryPercent !== null ? `${telemetry.batteryPercent}%${telemetry.batteryCharging ? " · Charging" : ""}` : "Via APK"
-									})]
-								})]
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-								className: "mt-4 border-t border-white/[0.06] pt-4 text-xs text-slate-400 leading-relaxed",
-								children: "Note: A browser cannot read or lock live Android kernel frequencies. These CPU/GPU targets drive the generated ADB commands—Android’s fixed performance mode, Game Mode priority, and render downscaling."
-							})
-						]
-					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-6",
-						children: [
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
-									className: "text-base font-semibold text-white",
-									children: "2 GB RAM budget estimate"
-								}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-									className: "font-mono text-xs text-slate-300 tabular-nums",
-									children: [profile.ramGameMb, " MB free for game"]
-								})]
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "mt-4 flex h-4 w-full overflow-hidden rounded-full bg-[#0B0D10]",
-								children: [
-									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-										className: "h-full bg-slate-600 transition-all duration-300",
-										style: { width: `${osPct}%` },
-										title: `Android Go OS: ${profile.ramOsMb} MB`
-									}),
-									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-										className: "h-full bg-slate-400/50 transition-all duration-300",
-										style: { width: `${bgPct}%` },
-										title: `Background apps: ${profile.ramBgMb} MB`
-									}),
-									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-										className: "h-full transition-all duration-300",
-										style: {
-											width: `${gamePct}%`,
-											backgroundColor: profile.accentHex
-										},
-										title: `Game headroom: ${profile.ramGameMb} MB`
-									})
-								]
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "mt-4 grid grid-cols-3 gap-4 text-xs",
-								children: [
-									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-										className: "text-slate-400",
-										children: "Android Go OS"
-									}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-										className: "mt-0.5 font-mono text-sm font-medium text-slate-200 tabular-nums",
-										children: [profile.ramOsMb, " MB"]
-									})] }),
-									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-										className: "text-slate-400",
-										children: "Background"
-									}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-										className: "mt-0.5 font-mono text-sm font-medium text-slate-200 tabular-nums",
-										children: [profile.ramBgMb, " MB"]
-									})] }),
-									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-										className: "text-slate-400",
-										children: "Game headroom"
-									}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-										className: `mt-0.5 font-mono text-sm font-medium tabular-nums ${profile.accentTextClass}`,
-										children: [profile.ramGameMb, " MB"]
-									})] })
-								]
-							})
-						]
-					})]
-				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-					className: "lg:col-span-5 flex flex-col gap-6",
-					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-6 space-y-6",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-							htmlFor: "active-game-select",
-							className: "block text-xs font-medium text-slate-400",
-							children: "Target game package"
-						}), /* @__PURE__ */ import_jsx_runtime.jsx("select", {
-							id: "active-game-select",
-							value: activeGame?.id ?? "",
-							onChange: (e) => onSelectGame(e.target.value),
-							className: "mt-2 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.1] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none cursor-pointer",
-							children: games.map((g) => /* @__PURE__ */ import_jsx_runtime.jsxs("option", {
-								value: g.id,
-								className: "bg-[#0B0D10] text-white",
-								children: [
-									g.name,
-									" (",
-									g.packageName,
-									")"
-								]
-							}, g.id))
-						})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "flex items-baseline justify-between gap-2",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-									className: "text-xs font-medium text-slate-400",
-									children: "Refresh & FPS cap"
-								}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-									className: "text-[11px] text-slate-400",
-									children: "60 Hz panel · 120 Hz touch"
-								})]
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-								className: "mt-2 grid grid-cols-3 gap-1.5 rounded-xl bg-[#0B0D10] p-1",
-								children: REFRESH_OPTIONS.map((opt) => {
-									const active = settings.refreshTarget === opt.value;
-									return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-										type: "button",
-										onClick: () => onUpdateSettings({ refreshTarget: opt.value }),
-										className: `min-h-[44px] rounded-lg px-2 py-1.5 text-center transition-colors cursor-pointer ${active ? "bg-[#1F2630] text-white" : "text-slate-400 hover:text-slate-200"}`,
-										children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-											className: "block font-mono text-sm font-semibold tabular-nums",
-											children: opt.label
-										}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-											className: "block text-[10px] text-slate-400",
-											children: opt.note
-										})]
-									}, opt.value);
-								})
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-								className: "mt-2 text-[11px] text-slate-400 leading-relaxed",
-								children: "The Redmi A2 LCD physically caps at 60 Hz. Choosing 45 Hz reduces frame drops in heavy games without overheating."
-							})
-						] })]
-					}), /* @__PURE__ */ import_jsx_runtime.jsx(FramePacingCanvas, {
-						targetFps: settings.refreshTarget,
-						accentHex: profile.accentHex,
-						onFpsChange: setLiveFps
-					})]
-				})]
-			}),
-			/* @__PURE__ */ import_jsx_runtime.jsxs("section", {
-				className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-6",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-					className: "flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between",
-					children: [/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
-						className: "text-base font-semibold text-white",
-						children: "ADB performance switches"
-					}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-						className: "text-xs text-slate-400",
-						children: [
-							"Included automatically in your ",
-							profile.label,
-							" script"
-						]
-					})]
-				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-					className: "mt-5 divide-y divide-white/[0.06]",
-					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between py-4 pt-1",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "min-w-0",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-								className: "text-sm font-medium text-slate-100",
-								children: [
-									"Protected & background apps (",
-									protectedBgCount,
-									" protected · ",
-									restrictedBgCount,
-									" restricted · ",
-									runningBgCount,
-									" running)"
-								]
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-								className: "mt-0.5 text-xs text-slate-400",
-								children: "On game launch, non-system app cache is cleared and running background apps are closed — except system apps and any app you add to the Protected list."
-							})]
-						}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-							type: "button",
-							onClick: onOpenApps,
-							className: "min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 px-4 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer",
-							children: ["Protected & BG Apps", /* @__PURE__ */ import_jsx_runtime.jsx(ArrowRight, { className: "w-3.5 h-3.5" })]
-						})]
-					}), [
-						{
-							key: "autoBoostOnLaunch",
-							title: "Auto-boost when opening added games",
-							desc: "Shows the Vivo bottom capsule: A2 Tune activated -> Cache cleared -> Background apps closed -> auto-hide."
-						},
-						{
-							key: "blockNotificationsDnd",
-							title: "Block notifications (Do Not Disturb)",
-							desc: "Turns Do Not Disturb ON when a game opens to block pop-ups, and turns it OFF automatically when closed."
-						},
-						{
-							key: "disableRamExtension",
-							title: "Disable Memory Extension (virtual RAM)",
-							desc: "Turns off swap on slow 32 GB eMMC 5.1 storage to stop micro-stutters (reboot required once)."
-						},
-						{
-							key: "forceGpuRendering",
-							title: "Force GPU 2D rendering",
-							desc: "Shifts basic 2D drawing from Cortex-A53 cores onto the PowerVR GE8320."
-						},
-						{
-							key: "disableHwOverlays",
-							title: "Disable hardware overlays",
-							desc: "Uses GPU compositing for steadier frame pacing while gaming (resets after reboot)."
-						}
-					].map((item) => {
-						const enabled = settings[item.key];
-						return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "flex items-center justify-between gap-4 py-4 first:pt-1 last:pb-0",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "min-w-0",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-									className: "text-sm font-medium text-slate-100",
-									children: item.title
-								}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-									className: "mt-0.5 text-xs text-slate-400",
-									children: item.desc
-								})]
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-								type: "button",
-								role: "switch",
-								"aria-checked": enabled,
-								"aria-label": item.title,
-								onClick: () => onUpdateSettings({ [item.key]: !enabled }),
-								className: `relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${enabled ? "" : "bg-white/[0.14]"}`,
-								style: enabled ? { backgroundColor: profile.accentHex } : void 0,
-								children: /* @__PURE__ */ import_jsx_runtime.jsx("span", { className: `inline-block h-5 w-5 rounded-full bg-[#0B0D10] transition-transform duration-150 ${enabled ? "translate-x-6" : "translate-x-1"}` })
-							})]
-						}, item.key);
-					})]
-				})]
-			}),
-			/* @__PURE__ */ import_jsx_runtime.jsxs("section", {
-				className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-6 space-y-4",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
-					className: "text-base font-semibold text-white",
-					children: "In-game sidebar display"
-				}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-					className: "mt-1 text-xs text-slate-400",
-					children: "Choose which live readouts appear inside the side-pulling game booster."
-				})] }), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-					className: "grid grid-cols-1 sm:grid-cols-2 gap-3",
-					children: [
-						{
-							key: "showFps",
-							label: "FPS counter",
-							desc: "Above CPU & GPU dials"
-						},
-						{
-							key: "showRam",
-							label: "Memory (RAM)",
-							desc: "Below dials & free bar"
-						},
-						{
-							key: "showCpuTemp",
-							label: "CPU temperature",
-							desc: "Small circle matching CPU"
-						},
-						{
-							key: "showBatteryTemp",
-							label: "Battery temperature",
-							desc: "Small circle below CPU temp"
-						},
-						{
-							key: "showBatteryStatus",
-							label: "Battery %",
-							desc: "Percent & charging status"
-						},
-						{
-							key: "showClock",
-							label: "Current time",
-							desc: "Clock inside sidebar header"
-						}
-					].map((item) => {
-						const enabled = settings[item.key] ?? true;
-						return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "flex items-center justify-between gap-3 rounded-xl bg-[#0B0D10] border border-white/[0.07] px-3.5 py-3",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "min-w-0",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-									className: "text-xs font-semibold text-slate-100 truncate",
-									children: item.label
-								}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-									className: "text-[11px] text-slate-400 truncate",
-									children: item.desc
-								})]
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-								type: "button",
-								role: "switch",
-								"aria-checked": enabled,
-								"aria-label": `Show ${item.label}`,
-								onClick: () => onUpdateSettings({ [item.key]: !enabled }),
-								className: `relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors cursor-pointer ${enabled ? "" : "bg-white/[0.14]"}`,
-								style: enabled ? { backgroundColor: profile.accentHex } : void 0,
-								children: /* @__PURE__ */ import_jsx_runtime.jsx("span", { className: `inline-block h-4 w-4 rounded-full bg-[#0B0D10] transition-transform duration-150 ${enabled ? "translate-x-5" : "translate-x-1"}` })
-							})]
-						}, item.key);
-					})
-				})]
-			})
-		]
-	});
-}
-// src/components/GamesView.tsx
-function GamesView({ games, activeGameId, onSelectGameAndLoad, onLaunchGame, onUpdateGame, onAddGame, onRemoveGame, onOpenAppPicker, installedAppsCount }) {
-	const [showAddForm, setShowAddForm] = import_react.useState(false);
-	const [name, setName] = import_react.useState("");
-	const [pkg, setPkg] = import_react.useState("");
-	const [genre, setGenre] = import_react.useState("Action");
-	const [selectedMode, setSelectedMode] = import_react.useState("balanced");
-	const [downscaleFactor, setDownscaleFactor] = import_react.useState(.75);
-	const [targetFps, setTargetFps] = import_react.useState(60);
-	const [orientation, setOrientation] = import_react.useState("landscape");
-	const [formError, setFormError] = import_react.useState("");
-	const handleSubmit = (e) => {
-		e.preventDefault();
-		const cleanName = name.trim();
-		const cleanPkg = pkg.trim();
-		if (!cleanName || !cleanPkg) {
-			setFormError("Enter both a game name and its Android package name.");
-			return;
-		}
-		if (!/^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(cleanPkg)) {
-			setFormError("Use a valid package name format, e.g. com.example.game");
-			return;
-		}
-		onAddGame({
-			name: cleanName,
-			packageName: cleanPkg,
-			genre: genre.trim() || "Game",
-			recommendedMode: selectedMode,
-			selectedMode,
-			downscaleFactor: MODE_PROFILES[selectedMode].defaultScale,
-			targetFps,
-			orientation,
-			notes: "Custom profile saved locally for Redmi A2."
-		});
-		setName("");
-		setPkg("");
-		setFormError("");
-		setShowAddForm(false);
-	};
-	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-		className: "space-y-8",
-		children: [
-			/* @__PURE__ */ import_jsx_runtime.jsxs("section", {
-				className: "flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
-					/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-						className: "text-xs font-medium text-slate-400",
-						children: [
-							"Per-game profiles",
-							/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-								"aria-hidden": "true",
-								className: "mx-2 text-slate-600",
-								children: "·"
-							}),
-							"Saved on this device"
-						]
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
-						className: "mt-2 text-3xl font-bold tracking-tight text-white",
-						children: "Game profiles"
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-						className: "mt-2 max-w-2xl text-sm text-slate-400 leading-relaxed",
-						children: "Pick any installed game from your phone to assign its Normal, Balanced, or Monster profile and FPS cap. Tap any game to tune it or launch with the Vivo-style overlay."
-					})
-				] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-					className: "flex flex-wrap items-center gap-2.5 shrink-0",
-					children: [onOpenAppPicker && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-						type: "button",
-						onClick: onOpenAppPicker,
-						className: "min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[#0B0D10] hover:bg-slate-200 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-md shadow-white/5",
-						children: [
-							/* @__PURE__ */ import_jsx_runtime.jsx(Plus, { className: "w-4 h-4 text-emerald-600" }),
-							"Select from Installed Apps",
-							installedAppsCount !== void 0 && installedAppsCount > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-								className: "font-mono text-xs text-slate-500",
-								children: [
-									"(",
-									installedAppsCount,
-									")"
-								]
-							})
-						]
-					}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-						type: "button",
-						onClick: () => setShowAddForm((prev) => !prev),
-						className: "min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.14] transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-						children: showAddForm ? "Close manual form" : "Manual entry"
-					})]
-				})]
-			}),
-			showAddForm && /* @__PURE__ */ import_jsx_runtime.jsxs("form", {
-				onSubmit: handleSubmit,
-				className: "rounded-2xl bg-[#13171D] border border-white/[0.1] p-6 space-y-5",
-				children: [
-					/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
-						className: "text-base font-semibold text-white",
-						children: "Add custom Android game"
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3",
-						children: [
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-								htmlFor: "game-name-input",
-								className: "block text-xs font-medium text-slate-400",
-								children: "Game name"
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-								id: "game-name-input",
-								type: "text",
-								value: name,
-								onChange: (e) => setName(e.target.value),
-								placeholder: "Stumble Guys",
-								className: "mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 text-sm text-white placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
-							})] }),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-								htmlFor: "game-pkg-input",
-								className: "block text-xs font-medium text-slate-400",
-								children: "Package name"
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-								id: "game-pkg-input",
-								type: "text",
-								value: pkg,
-								onChange: (e) => setPkg(e.target.value),
-								placeholder: "com.kitkagames.fallbuddies",
-								className: "mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 font-mono text-xs text-white placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
-							})] }),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-								htmlFor: "game-genre-input",
-								className: "block text-xs font-medium text-slate-400",
-								children: "Genre"
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-								id: "game-genre-input",
-								type: "text",
-								value: genre,
-								onChange: (e) => setGenre(e.target.value),
-								placeholder: "Party / Arcade",
-								className: "mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 text-sm text-white placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
-							})] }),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-								htmlFor: "game-mode-select",
-								className: "block text-xs font-medium text-slate-400",
-								children: "Default mode"
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("select", {
-								id: "game-mode-select",
-								value: selectedMode,
-								onChange: (e) => {
-									const m = e.target.value;
-									setSelectedMode(m);
-									setDownscaleFactor(MODE_PROFILES[m].defaultScale);
-								},
-								className: "mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none",
-								children: MODE_ORDER.map((id) => /* @__PURE__ */ import_jsx_runtime.jsxs("option", {
-									value: id,
-									className: "bg-[#0B0D10]",
-									children: [
-										MODE_PROFILES[id].label,
-										" (",
-										MODE_PROFILES[id].cpuPercent,
-										"% target)"
-									]
-								}, id))
-							})] }),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-								htmlFor: "game-fps-select",
-								className: "block text-xs font-medium text-slate-400",
-								children: "FPS cap"
-							}), /* @__PURE__ */ import_jsx_runtime.jsxs("select", {
-								id: "game-fps-select",
-								value: targetFps,
-								onChange: (e) => setTargetFps(Number(e.target.value)),
-								className: "mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none",
-								children: [
-									/* @__PURE__ */ import_jsx_runtime.jsx("option", {
-										value: 30,
-										className: "bg-[#0B0D10]",
-										children: "30 Hz"
-									}),
-									/* @__PURE__ */ import_jsx_runtime.jsx("option", {
-										value: 45,
-										className: "bg-[#0B0D10]",
-										children: "45 Hz"
-									}),
-									/* @__PURE__ */ import_jsx_runtime.jsx("option", {
-										value: 60,
-										className: "bg-[#0B0D10]",
-										children: "60 Hz (Panel max)"
-									})
-								]
-							})] }),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-								htmlFor: "game-orientation-select",
-								className: "block text-xs font-medium text-slate-400",
-								children: "Screen layout"
-							}), /* @__PURE__ */ import_jsx_runtime.jsxs("select", {
-								id: "game-orientation-select",
-								value: orientation,
-								onChange: (e) => setOrientation(e.target.value),
-								className: "mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx("option", {
-									value: "landscape",
-									className: "bg-[#0B0D10]",
-									children: "Landscape (e.g. Free Fire)"
-								}), /* @__PURE__ */ import_jsx_runtime.jsx("option", {
-									value: "portrait",
-									className: "bg-[#0B0D10]",
-									children: "Portrait (e.g. Clash Royale)"
-								})]
-							})] })
-						]
-					}),
-					formError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-						className: "text-xs text-red-400",
-						role: "alert",
-						children: formError
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "flex items-center justify-end gap-3 pt-1",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-							type: "button",
-							onClick: () => {
-								setShowAddForm(false);
-								setFormError("");
-							},
-							className: "min-h-[40px] rounded-xl px-4 py-2 text-sm text-slate-400 hover:text-white transition-colors cursor-pointer",
-							children: "Cancel"
-						}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-							type: "submit",
-							className: "min-h-[40px] rounded-xl bg-emerald-500 px-5 py-2 text-sm font-semibold text-[#0B0D10] hover:bg-emerald-400 transition-colors cursor-pointer",
-							children: "Save game"
-						})]
-					})
-				]
-			}),
-			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-				className: "grid grid-cols-1 gap-4 md:grid-cols-2",
-				children: games.map((game) => {
-					const isCurrent = game.id === activeGameId;
-					const m = MODE_PROFILES[game.selectedMode];
-					return /* @__PURE__ */ import_jsx_runtime.jsxs("article", {
-						className: `rounded-2xl p-5 border transition-colors ${isCurrent ? `bg-[#171C24] ${m.accentBorderClass}` : "bg-[#13171D] border-white/[0.08] hover:border-white/[0.15]"}`,
-						children: [
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "flex items-start justify-between gap-3",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "min-w-0",
-									children: [
-										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "flex items-center gap-2 text-xs text-slate-400",
-											children: [
-												/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: game.genre }),
-												/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-													"aria-hidden": "true",
-													children: "·"
-												}),
-												/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-													className: m.accentTextClass,
-													children: isCurrent ? "Active" : `Suggested: ${MODE_PROFILES[game.recommendedMode].label}`
-												})
-											]
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
-											className: "mt-1 text-lg font-semibold text-white truncate",
-											children: game.name
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-											className: "mt-0.5 font-mono text-[11px] text-slate-400 truncate",
-											children: game.packageName
-										})
-									]
-								}), games.length > 1 && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-									type: "button",
-									onClick: () => onRemoveGame(game.id),
-									"aria-label": `Remove ${game.name}`,
-									className: "min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-white/[0.06] hover:text-red-400 transition-colors cursor-pointer shrink-0",
-									children: /* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "w-4 h-4" })
-								})]
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-								className: "mt-3 text-xs text-slate-400 leading-relaxed",
-								children: game.notes
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-								className: "mt-4 grid grid-cols-3 gap-1 rounded-xl bg-[#0B0D10] p-1",
-								children: MODE_ORDER.map((id) => {
-									const active = game.selectedMode === id;
-									const mp = MODE_PROFILES[id];
-									return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-										type: "button",
-										onClick: () => onUpdateGame(game.id, {
-											selectedMode: id,
-											downscaleFactor: mp.defaultScale
-										}),
-										className: `min-h-[36px] rounded-lg px-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${active ? "bg-[#1E242E] text-white" : "text-slate-400 hover:text-slate-200"}`,
-										children: mp.label
-									}, id);
-								})
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3.5 text-xs",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "flex flex-wrap items-center gap-2 font-mono text-slate-400 tabular-nums",
-									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [
-										game.downscaleFactor.toFixed(2),
-										"× (",
-										getResolutionString(game.downscaleFactor),
-										") · ",
-										game.targetFps,
-										" Hz"
-									] }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-										type: "button",
-										onClick: () => onUpdateGame(game.id, { orientation: (game.orientation ?? "landscape") === "landscape" ? "portrait" : "landscape" }),
-										className: "rounded-md bg-white/[0.06] border border-white/[0.1] px-2 py-0.5 text-[10px] font-sans font-medium text-sky-300 hover:bg-white/[0.12] cursor-pointer",
-										title: "Tap to switch sidebar layout between Landscape and Portrait",
-										children: (game.orientation ?? "landscape") === "landscape" ? "Landscape" : "Portrait"
-									})]
-								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "flex items-center gap-3 shrink-0",
-									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-										type: "button",
-										onClick: () => onSelectGameAndLoad(game),
-										className: "inline-flex items-center gap-1 font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap cursor-pointer",
-										children: ["Tune", /* @__PURE__ */ import_jsx_runtime.jsx(ArrowUpRight, { className: "w-3.5 h-3.5" })]
-									}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-										type: "button",
-										onClick: () => onLaunchGame(game),
-										className: "min-h-[34px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold text-[#0B0D10] transition-transform active:scale-[0.98] whitespace-nowrap cursor-pointer",
-										style: { backgroundColor: m.accentHex },
-										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-3 h-3 fill-current" }), "Launch"]
-									})]
-								})]
-							})
-						]
-					}, game.id);
-				})
-			})
-		]
-	});
 }
 // node_modules/@capacitor/core/dist/index.js
 /*! Capacitor: https://capacitorjs.com/ - MIT License */
@@ -14109,6 +12975,17 @@ async function grantOverlayViaShizuku() {
 	};
 	return ShizukuBridgeNative.grantOverlayViaShizuku();
 }
+async function clearRamAndCacheNative(activeGamePackage, protectedPackages) {
+	if (!isNativeAndroid()) return null;
+	try {
+		return await ShizukuBridgeNative.clearRamAndCache({
+			activeGamePackage,
+			protectedPackages
+		});
+	} catch {
+		return null;
+	}
+}
 async function runShizukuCommand(command) {
 	if (!isNativeAndroid()) return {
 		output: "Web preview mode — install the APK to execute on-device via Shizuku.",
@@ -14120,7 +12997,7 @@ async function setDoNotDisturbViaShizuku(enabled) {
 	return runShizukuCommand(enabled ? "cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1" : "cmd notification set_dnd off 2>/dev/null || settings put global zen_mode 0");
 }
 async function clearNonSystemCacheViaShizuku(activeGamePkg, protectedPackages) {
-	return runShizukuCommand(`SKIP="${[
+	return runShizukuCommand(`(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null); SKIP="${[
 		activeGamePkg,
 		"com.a2tune.booster",
 		...protectedPackages
@@ -14221,6 +13098,7 @@ async function syncNativeBoosterConfig(params) {
 		forceGpuRendering: params.settings.forceGpuRendering,
 		disableHwOverlays: params.settings.disableHwOverlays,
 		blockNotificationsDnd: params.settings.blockNotificationsDnd,
+		clearRamOnBoost: params.settings.clearRamOnBoost ?? true,
 		showFps: params.settings.showFps,
 		showRam: params.settings.showRam,
 		showCpuTemp: params.settings.showCpuTemp,
@@ -14241,6 +13119,1177 @@ async function launchNativeApp(packageName) {
 	} catch {
 		return false;
 	}
+}
+// node_modules/react/cjs/react-jsx-runtime.production.js
+/**
+* @license React
+* react-jsx-runtime.production.js
+*
+* Copyright (c) Meta Platforms, Inc. and affiliates.
+*
+* This source code is licensed under the MIT license found in the
+* LICENSE file in the root directory of this source tree.
+*/
+var require_react_jsx_runtime_production = /* @__PURE__ */ __commonJSMin(((exports) => {
+	var REACT_ELEMENT_TYPE = Symbol.for("react.transitional.element");
+	function jsxProd(type, config, maybeKey) {
+		var key = null;
+		void 0 !== maybeKey && (key = "" + maybeKey);
+		void 0 !== config.key && (key = "" + config.key);
+		if ("key" in config) {
+			maybeKey = {};
+			for (var propName in config) "key" !== propName && (maybeKey[propName] = config[propName]);
+		} else maybeKey = config;
+		config = maybeKey.ref;
+		return {
+			$$typeof: REACT_ELEMENT_TYPE,
+			type,
+			key,
+			ref: void 0 !== config ? config : null,
+			props: maybeKey
+		};
+	}
+	exports.Fragment = Symbol.for("react.fragment");
+	exports.jsx = jsxProd;
+	exports.jsxs = jsxProd;
+}));
+// src/components/AllocationRing.tsx
+var import_jsx_runtime = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_react_jsx_runtime_production();
+})))();
+function AllocationRing({ label, sublabel, percent, clockRange, accentHex, accentTextClass }) {
+	const size = 128;
+	const strokeWidth = 9;
+	const radius = 59.5;
+	const circumference = 2 * Math.PI * radius;
+	const dashOffset = circumference * (1 - percent / 100);
+	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+		className: "flex flex-col items-center gap-3",
+		children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+			className: "relative flex items-center justify-center",
+			style: {
+				width: size,
+				height: size
+			},
+			children: [/* @__PURE__ */ import_jsx_runtime.jsxs("svg", {
+				width: size,
+				height: size,
+				viewBox: `0 0 ${size} ${size}`,
+				className: "-rotate-90",
+				"aria-hidden": "true",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx("circle", {
+					cx: size / 2,
+					cy: size / 2,
+					r: radius,
+					fill: "none",
+					stroke: "rgba(255,255,255,0.09)",
+					strokeWidth
+				}), /* @__PURE__ */ import_jsx_runtime.jsx("circle", {
+					cx: size / 2,
+					cy: size / 2,
+					r: radius,
+					fill: "none",
+					stroke: accentHex,
+					strokeWidth,
+					strokeLinecap: "round",
+					strokeDasharray: circumference,
+					strokeDashoffset: dashOffset,
+					style: { transition: "stroke-dashoffset 280ms cubic-bezier(0.16, 1, 0.3, 1), stroke 220ms ease" }
+				})]
+			}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "absolute inset-0 flex flex-col items-center justify-center text-center",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+					className: `font-mono text-2xl font-semibold tabular-nums leading-none ${accentTextClass}`,
+					children: [percent, "%"]
+				}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+					className: "mt-1 text-[11px] font-medium text-slate-400",
+					children: label
+				})]
+			})]
+		}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+			className: "text-center",
+			children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+				className: "text-xs font-medium text-slate-200",
+				children: sublabel
+			}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+				className: "mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums",
+				children: clockRange
+			})]
+		})]
+	});
+}
+// src/components/FramePacingCanvas.tsx
+function FramePacingCanvas({ targetFps, accentHex, onFpsChange }) {
+	const canvasRef = import_react.useRef(null);
+	const [running, setRunning] = import_react.useState(true);
+	const [measuredFps, setMeasuredFps] = import_react.useState(0);
+	const [frameTimeMs, setFrameTimeMs] = import_react.useState(0);
+	import_react.useEffect(() => {
+		const canvas = canvasRef.current;
+		if (!canvas) return;
+		const ctx = canvas.getContext("2d");
+		if (!ctx) return;
+		let rafId = 0;
+		let lastTime = performance.now();
+		let sampleStart = lastTime;
+		let frameCount = 0;
+		let lastDrawTime = lastTime;
+		let xPos = 24;
+		let direction = 1;
+		const history = [];
+		const targetIntervalMs = 1e3 / targetFps;
+		const render = (now) => {
+			if (!running) return;
+			const rawDt = now - lastTime;
+			lastTime = now;
+			const sinceDraw = now - lastDrawTime;
+			if (sinceDraw >= targetIntervalMs - 1.5) {
+				const dtSec = Math.min(sinceDraw / 1e3, .08);
+				const dpr = Math.min(window.devicePixelRatio || 1, 2);
+				const width = canvas.clientWidth;
+				const height = canvas.clientHeight;
+				if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+					canvas.width = Math.round(width * dpr);
+					canvas.height = Math.round(height * dpr);
+				}
+				ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+				ctx.clearRect(0, 0, width, height);
+				ctx.strokeStyle = "rgba(255,255,255,0.06)";
+				ctx.lineWidth = 1;
+				for (let i = 1; i <= 3; i++) {
+					const y = height / 4 * i;
+					ctx.beginPath();
+					ctx.moveTo(0, y);
+					ctx.lineTo(width, y);
+					ctx.stroke();
+				}
+				const pad = 20;
+				xPos += direction * 220 * dtSec;
+				if (xPos > width - pad) {
+					xPos = width - pad;
+					direction = -1;
+				} else if (xPos < pad) {
+					xPos = pad;
+					direction = 1;
+				}
+				history.push(Math.min(sinceDraw, 50));
+				if (history.length > 64) history.shift();
+				ctx.strokeStyle = accentHex;
+				ctx.globalAlpha = .55;
+				ctx.lineWidth = 1.5;
+				ctx.beginPath();
+				history.forEach((ms, idx) => {
+					const hx = idx / 63 * width;
+					const hy = height - 8 - ms / 50 * (height * .42);
+					if (idx === 0) ctx.moveTo(hx, hy);
+					else ctx.lineTo(hx, hy);
+				});
+				ctx.stroke();
+				ctx.globalAlpha = 1;
+				const trackY = 26;
+				ctx.strokeStyle = "rgba(255,255,255,0.12)";
+				ctx.lineWidth = 2;
+				ctx.beginPath();
+				ctx.moveTo(pad, trackY);
+				ctx.lineTo(width - pad, trackY);
+				ctx.stroke();
+				ctx.fillStyle = accentHex;
+				ctx.beginPath();
+				ctx.arc(xPos, trackY, 7, 0, Math.PI * 2);
+				ctx.fill();
+				lastDrawTime = now;
+				frameCount += 1;
+			}
+			if (now - sampleStart >= 500) {
+				const elapsed = (now - sampleStart) / 1e3;
+				const fps = Math.round(frameCount / elapsed);
+				setMeasuredFps(fps);
+				setFrameTimeMs(Number(rawDt.toFixed(1)));
+				onFpsChange?.(fps);
+				frameCount = 0;
+				sampleStart = now;
+			}
+			rafId = requestAnimationFrame(render);
+		};
+		rafId = requestAnimationFrame(render);
+		return () => cancelAnimationFrame(rafId);
+	}, [
+		running,
+		targetFps,
+		accentHex,
+		onFpsChange
+	]);
+	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+		className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-5",
+		children: [
+			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "flex items-start justify-between gap-4",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
+					className: "text-sm font-semibold text-white",
+					children: "Live frame-pacing test"
+				}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+					className: "mt-1 text-xs text-slate-400",
+					children: [
+						"Real browser loop previewing ",
+						targetFps,
+						" Hz pacing on this screen."
+					]
+				})] }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+					type: "button",
+					onClick: () => setRunning((prev) => !prev),
+					className: "min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-white/[0.07] px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-white/[0.12] transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+					children: running ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Square, { className: "w-3 h-3 fill-current" }), "Pause"] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-3 h-3 fill-current" }), "Run"] })
+				})]
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+				className: "mt-4 overflow-hidden rounded-xl bg-[#0B0D10] border border-white/[0.06]",
+				children: /* @__PURE__ */ import_jsx_runtime.jsx("canvas", {
+					ref: canvasRef,
+					className: "block h-[108px] w-full",
+					"aria-label": `Frame pacing preview running at target ${targetFps} frames per second`
+				})
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex items-center gap-2 font-mono tabular-nums",
+					children: [
+						/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+							className: "text-slate-200",
+							children: running ? `${measuredFps} FPS` : "Paused"
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+							"aria-hidden": "true",
+							children: "·"
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: running ? `${frameTimeMs} ms frame` : "—" })
+					]
+				}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+					className: "font-mono tabular-nums text-slate-400",
+					children: [
+						"Target ",
+						(1e3 / targetFps).toFixed(1),
+						" ms"
+					]
+				})]
+			})
+		]
+	});
+}
+// src/components/BoosterView.tsx
+var REFRESH_OPTIONS = [
+	{
+		value: 30,
+		label: "30 Hz",
+		note: "Coolest"
+	},
+	{
+		value: 45,
+		label: "45 Hz",
+		note: "Steady"
+	},
+	{
+		value: 60,
+		label: "60 Hz",
+		note: "Panel max"
+	}
+];
+function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onSelectMode, activeGame, games, onSelectGame, settings, onUpdateSettings, onCopyQuickScript, copiedQuick, onOpenCommands, onOpenApps, runningBgCount, restrictedBgCount, protectedBgCount, protectedPackages, onLaunchGame }) {
+	const [liveFps, setLiveFps] = import_react.useState(settings.refreshTarget);
+	const [cleaningNow, setCleaningNow] = import_react.useState(false);
+	const [cleanMessage, setCleanMessage] = import_react.useState(null);
+	const telemetry = useDeviceTelemetry();
+	const handleQuickCleanRamAndCache = async () => {
+		setCleaningNow(true);
+		setCleanMessage(null);
+		try {
+			if (isNativeAndroid()) {
+				const res = await clearRamAndCacheNative(activeGame?.packageName ?? "", protectedPackages);
+				if (res) setCleanMessage(res.usedShizuku ? `Cleared ${res.freedCacheMb} MB cache · +${res.freedRamMb} MB RAM (${res.availableRamMb} MB free)` : `Freed ${res.freedRamMb} MB RAM (No-Shizuku mode · ${res.stoppedCount} apps trimmed)`);
+				else setCleanMessage("Cleanup finished.");
+			} else setCleanMessage("Preview mode — install APK to trim real Android RAM & cache.");
+		} finally {
+			setCleaningNow(false);
+		}
+	};
+	const profile = MODE_PROFILES[mode];
+	const totalRam = 2048;
+	const osPct = profile.ramOsMb / totalRam * 100;
+	const bgPct = profile.ramBgMb / totalRam * 100;
+	const gamePct = profile.ramGameMb / totalRam * 100;
+	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+		className: "space-y-8",
+		children: [
+			exitNotice && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				role: "status",
+				className: "flex items-center justify-between gap-4 rounded-2xl bg-[#13171D] border border-emerald-500/35 px-4 py-3 text-xs text-slate-200",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: exitNotice }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+					type: "button",
+					onClick: onDismissExitNotice,
+					className: "text-slate-400 hover:text-white cursor-pointer shrink-0",
+					children: "Dismiss"
+				})]
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("section", {
+				className: "flex flex-col gap-4 md:flex-row md:items-end md:justify-between",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
+					/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+						className: "text-xs font-medium text-slate-400",
+						children: [
+							REDMI_A2_SPECS.device,
+							/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+								"aria-hidden": "true",
+								className: "mx-2 text-slate-600",
+								children: "·"
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+								className: boosterActive ? profile.accentTextClass : "text-slate-300",
+								children: boosterActive ? `Booster active (${activeGame?.name})` : "Booster inactive · Standby"
+							})
+						]
+					}),
+					/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
+						className: "mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-white",
+						children: "Three modes, zero bloat."
+					}),
+					/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+						className: "mt-2 max-w-2xl text-sm sm:text-base text-slate-400 leading-relaxed",
+						children: "Booster stays inactive like normal until a library game opens. When a game closes, the booster turns inactive and restricted apps return to normal."
+					})
+				] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex flex-wrap items-center gap-3 shrink-0",
+					children: [
+						/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+							type: "button",
+							onClick: onLaunchGame,
+							className: "min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-[#0B0D10] transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer",
+							style: { backgroundColor: profile.accentHex },
+							children: [
+								/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-4 h-4 fill-current" }),
+								"Launch ",
+								activeGame?.name ?? "Game"
+							]
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							onClick: onCopyQuickScript,
+							className: "min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white/[0.07] px-4 py-2.5 text-sm font-medium text-slate-100 hover:bg-white/[0.12] transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+							children: copiedQuick ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Check, { className: "w-4 h-4 text-emerald-400" }), "Copied"] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Copy, { className: "w-4 h-4" }), "Copy script"] })
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+							type: "button",
+							onClick: onOpenCommands,
+							className: "min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.05] px-4 py-2.5 text-sm font-medium text-slate-300 hover:bg-white/[0.1] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+							children: ["Commands", /* @__PURE__ */ import_jsx_runtime.jsx(ArrowRight, { className: "w-4 h-4" })]
+						})
+					]
+				})]
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsx("section", {
+				"aria-label": "Performance mode selector",
+				children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+					className: "grid grid-cols-1 gap-3 md:grid-cols-3",
+					children: MODE_ORDER.map((id) => {
+						const m = MODE_PROFILES[id];
+						const isSelected = id === mode;
+						return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+							type: "button",
+							onClick: () => onSelectMode(id),
+							"aria-pressed": isSelected,
+							className: `group relative flex flex-col justify-between rounded-2xl p-5 text-left transition-all duration-150 min-h-[144px] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${isSelected ? `bg-[#181D25] border ${m.accentBorderClass}` : "bg-[#13171D] border border-white/[0.07] hover:border-white/[0.16] hover:bg-[#161B22]"}`,
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex items-start justify-between gap-3 w-full",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
+									className: "text-xl font-semibold text-white tracking-tight",
+									children: m.label
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+									className: `mt-0.5 text-xs font-medium ${isSelected ? m.accentTextClass : "text-slate-400"}`,
+									children: m.tagline
+								})] }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+									className: `font-mono text-xs font-medium tabular-nums ${isSelected ? m.accentTextClass : "text-slate-500"}`,
+									children: isSelected ? "Selected" : "Select"
+								})]
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "mt-5 flex items-baseline justify-between gap-4 border-t border-white/[0.06] pt-3.5 w-full",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "flex items-baseline gap-4 font-mono tabular-nums",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+										className: "text-[11px] text-slate-400 block",
+										children: "CPU"
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+										className: "text-lg font-semibold text-white",
+										children: [m.cpuPercent, "%"]
+									})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+										className: "text-[11px] text-slate-400 block",
+										children: "GPU"
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+										className: "text-lg font-semibold text-white",
+										children: [m.gpuPercent, "%"]
+									})] })]
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "text-right text-xs text-slate-400",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+										className: "block font-mono text-slate-200 tabular-nums",
+										children: [m.refreshTarget, " Hz"]
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: m.backgroundLabel })]
+								})]
+							})]
+						}, id);
+					})
+				})
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "lg:col-span-7 flex flex-col gap-6",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-6",
+						children: [
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("h3", {
+									className: "text-base font-semibold text-white",
+									children: [profile.label, " mode hardware target"]
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+									className: "text-xs text-slate-400",
+									children: [
+										"Heat: ",
+										profile.thermalLevel,
+										" · Battery: ",
+										profile.batteryImpact
+									]
+								})]
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+								className: "mt-2 text-sm text-slate-400 leading-relaxed",
+								children: profile.summary
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "mt-7 grid grid-cols-1 gap-6 sm:grid-cols-3 py-2 items-center",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex flex-col items-center gap-3",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "flex h-[128px] w-[128px] flex-col items-center justify-center rounded-full border-[9px] border-white/[0.08] bg-[#0B0D10]/70 text-center",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+												className: "font-mono text-3xl font-semibold tabular-nums leading-none text-white",
+												children: liveFps
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+												className: "mt-1 text-[11px] font-medium text-slate-400",
+												children: "Current FPS"
+											})]
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "text-center",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+												className: "text-xs font-medium text-slate-200",
+												children: "Display pacing"
+											}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+												className: "mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums",
+												children: [
+													"Cap ",
+													settings.refreshTarget,
+													" Hz · 120 Hz touch"
+												]
+											})]
+										})]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx(AllocationRing, {
+										label: "CPU target",
+										sublabel: "Helio G36 · 8× A53",
+										percent: profile.cpuPercent,
+										clockRange: profile.cpuClockEst,
+										accentHex: profile.accentHex,
+										accentTextClass: profile.accentTextClass
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx(AllocationRing, {
+										label: "GPU target",
+										sublabel: "PowerVR GE8320",
+										percent: profile.gpuPercent,
+										clockRange: profile.gpuClockEst,
+										accentHex: profile.accentHex,
+										accentTextClass: profile.accentTextClass
+									})
+								]
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "mt-5 grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-4 text-xs",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "flex items-center justify-between gap-2 rounded-xl bg-[#0B0D10]/70 border border-white/[0.06] px-3.5 py-2.5",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+										className: "inline-flex items-center gap-1.5 text-slate-400",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Clock, { className: "w-3.5 h-3.5 text-sky-400" }), "Current time"]
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+										className: "font-mono font-semibold text-white tabular-nums",
+										children: telemetry.timeLabel
+									})]
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "flex items-center justify-between gap-2 rounded-xl bg-[#0B0D10]/70 border border-white/[0.06] px-3.5 py-2.5",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+										className: "inline-flex items-center gap-1.5 text-slate-400",
+										children: [telemetry.batteryCharging ? /* @__PURE__ */ import_jsx_runtime.jsx(BatteryCharging, { className: "w-3.5 h-3.5 text-emerald-400" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Battery, { className: "w-3.5 h-3.5 text-emerald-400" }), "Battery"]
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+										className: "font-mono font-semibold text-emerald-400 tabular-nums",
+										children: telemetry.batteryPercent !== null ? `${telemetry.batteryPercent}%${telemetry.batteryCharging ? " · Charging" : ""}` : "Via APK"
+									})]
+								})]
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "mt-4 border-t border-white/[0.06] pt-4 text-xs text-slate-400 leading-relaxed",
+								children: "Note: A browser cannot read or lock live Android kernel frequencies. These CPU/GPU targets drive the generated ADB commands—Android’s fixed performance mode, Game Mode priority, and render downscaling."
+							})
+						]
+					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-6",
+						children: [
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
+									className: "text-base font-semibold text-white",
+									children: "2 GB RAM budget estimate"
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+									className: "font-mono text-xs text-slate-300 tabular-nums",
+									children: [profile.ramGameMb, " MB free for game"]
+								})]
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "mt-4 flex h-4 w-full overflow-hidden rounded-full bg-[#0B0D10]",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "h-full bg-slate-600 transition-all duration-300",
+										style: { width: `${osPct}%` },
+										title: `Android Go OS: ${profile.ramOsMb} MB`
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "h-full bg-slate-400/50 transition-all duration-300",
+										style: { width: `${bgPct}%` },
+										title: `Background apps: ${profile.ramBgMb} MB`
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "h-full transition-all duration-300",
+										style: {
+											width: `${gamePct}%`,
+											backgroundColor: profile.accentHex
+										},
+										title: `Game headroom: ${profile.ramGameMb} MB`
+									})
+								]
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "mt-4 grid grid-cols-3 gap-4 text-xs",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										className: "text-slate-400",
+										children: "Android Go OS"
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+										className: "mt-0.5 font-mono text-sm font-medium text-slate-200 tabular-nums",
+										children: [profile.ramOsMb, " MB"]
+									})] }),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										className: "text-slate-400",
+										children: "Background"
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+										className: "mt-0.5 font-mono text-sm font-medium text-slate-200 tabular-nums",
+										children: [profile.ramBgMb, " MB"]
+									})] }),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										className: "text-slate-400",
+										children: "Game headroom"
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+										className: `mt-0.5 font-mono text-sm font-medium tabular-nums ${profile.accentTextClass}`,
+										children: [profile.ramGameMb, " MB"]
+									})] })
+								]
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between border-t border-white/[0.06] pt-4",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+									className: "text-xs text-slate-400",
+									children: cleanMessage ? /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+										className: "text-emerald-300",
+										children: cleanMessage
+									}) : "Trims cache + frees background RAM (protected & system apps skipped)."
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+									type: "button",
+									onClick: () => void handleQuickCleanRamAndCache(),
+									disabled: cleaningNow,
+									className: "min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "w-3.5 h-3.5" }), cleaningNow ? "Clearing..." : "Clear Cache + RAM"]
+								})]
+							})
+						]
+					})]
+				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "lg:col-span-5 flex flex-col gap-6",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-6 space-y-6",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+							htmlFor: "active-game-select",
+							className: "block text-xs font-medium text-slate-400",
+							children: "Target game package"
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("select", {
+							id: "active-game-select",
+							value: activeGame?.id ?? "",
+							onChange: (e) => onSelectGame(e.target.value),
+							className: "mt-2 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.1] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none cursor-pointer",
+							children: games.map((g) => /* @__PURE__ */ import_jsx_runtime.jsxs("option", {
+								value: g.id,
+								className: "bg-[#0B0D10] text-white",
+								children: [
+									g.name,
+									" (",
+									g.packageName,
+									")"
+								]
+							}, g.id))
+						})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex items-baseline justify-between gap-2",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+									className: "text-xs font-medium text-slate-400",
+									children: "Refresh & FPS cap"
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+									className: "text-[11px] text-slate-400",
+									children: "60 Hz panel · 120 Hz touch"
+								})]
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "mt-2 grid grid-cols-3 gap-1.5 rounded-xl bg-[#0B0D10] p-1",
+								children: REFRESH_OPTIONS.map((opt) => {
+									const active = settings.refreshTarget === opt.value;
+									return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: () => onUpdateSettings({ refreshTarget: opt.value }),
+										className: `min-h-[44px] rounded-lg px-2 py-1.5 text-center transition-colors cursor-pointer ${active ? "bg-[#1F2630] text-white" : "text-slate-400 hover:text-slate-200"}`,
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+											className: "block font-mono text-sm font-semibold tabular-nums",
+											children: opt.label
+										}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+											className: "block text-[10px] text-slate-400",
+											children: opt.note
+										})]
+									}, opt.value);
+								})
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+								className: "mt-2 text-[11px] text-slate-400 leading-relaxed",
+								children: "The Redmi A2 LCD physically caps at 60 Hz. Choosing 45 Hz reduces frame drops in heavy games without overheating."
+							})
+						] })]
+					}), /* @__PURE__ */ import_jsx_runtime.jsx(FramePacingCanvas, {
+						targetFps: settings.refreshTarget,
+						accentHex: profile.accentHex,
+						onFpsChange: setLiveFps
+					})]
+				})]
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("section", {
+				className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-6",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
+						className: "text-base font-semibold text-white",
+						children: "ADB performance switches"
+					}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+						className: "text-xs text-slate-400",
+						children: [
+							"Included automatically in your ",
+							profile.label,
+							" script"
+						]
+					})]
+				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "mt-5 divide-y divide-white/[0.06]",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between py-4 pt-1",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "min-w-0",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+								className: "text-sm font-medium text-slate-100",
+								children: [
+									"Protected & background apps (",
+									protectedBgCount,
+									" protected · ",
+									restrictedBgCount,
+									" restricted · ",
+									runningBgCount,
+									" running)"
+								]
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+								className: "mt-0.5 text-xs text-slate-400",
+								children: "On game launch, non-system app cache is cleared and running background apps are closed — except system apps and any app you add to the Protected list."
+							})]
+						}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+							type: "button",
+							onClick: onOpenApps,
+							className: "min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 px-4 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer",
+							children: ["Protected & BG Apps", /* @__PURE__ */ import_jsx_runtime.jsx(ArrowRight, { className: "w-3.5 h-3.5" })]
+						})]
+					}), [
+						{
+							key: "autoBoostOnLaunch",
+							title: "Auto-boost when opening added games",
+							desc: "Shows the Vivo bottom capsule: A2 Tune activated -> Cache & RAM cleared -> Background apps checked -> auto-hide."
+						},
+						{
+							key: "clearRamOnBoost",
+							title: "Clear RAM along with cache",
+							desc: "Frees background app RAM on boost and inside the sidebar (works even without Shizuku after one-time grant; skips protected & system apps)."
+						},
+						{
+							key: "blockNotificationsDnd",
+							title: "Block notifications (Do Not Disturb)",
+							desc: "Turns Do Not Disturb ON when a game opens to block pop-ups, and turns it OFF automatically when closed."
+						},
+						{
+							key: "disableRamExtension",
+							title: "Disable Memory Extension (virtual RAM)",
+							desc: "Turns off swap on slow 32 GB eMMC 5.1 storage to stop micro-stutters (reboot required once)."
+						},
+						{
+							key: "forceGpuRendering",
+							title: "Force GPU 2D rendering",
+							desc: "Shifts basic 2D drawing from Cortex-A53 cores onto the PowerVR GE8320."
+						},
+						{
+							key: "disableHwOverlays",
+							title: "Disable hardware overlays",
+							desc: "Uses GPU compositing for steadier frame pacing while gaming (resets after reboot)."
+						}
+					].map((item) => {
+						const enabled = settings[item.key];
+						return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex items-center justify-between gap-4 py-4 first:pt-1 last:pb-0",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "min-w-0",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+									className: "text-sm font-medium text-slate-100",
+									children: item.title
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+									className: "mt-0.5 text-xs text-slate-400",
+									children: item.desc
+								})]
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+								type: "button",
+								role: "switch",
+								"aria-checked": enabled,
+								"aria-label": item.title,
+								onClick: () => onUpdateSettings({ [item.key]: !enabled }),
+								className: `relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${enabled ? "" : "bg-white/[0.14]"}`,
+								style: enabled ? { backgroundColor: profile.accentHex } : void 0,
+								children: /* @__PURE__ */ import_jsx_runtime.jsx("span", { className: `inline-block h-5 w-5 rounded-full bg-[#0B0D10] transition-transform duration-150 ${enabled ? "translate-x-6" : "translate-x-1"}` })
+							})]
+						}, item.key);
+					})]
+				})]
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("section", {
+				className: "rounded-2xl bg-[#13171D] border border-white/[0.08] p-6 space-y-4",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
+					className: "text-base font-semibold text-white",
+					children: "In-game sidebar display"
+				}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+					className: "mt-1 text-xs text-slate-400",
+					children: "Choose which live readouts appear inside the side-pulling game booster."
+				})] }), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+					className: "grid grid-cols-1 sm:grid-cols-2 gap-3",
+					children: [
+						{
+							key: "showFps",
+							label: "FPS counter",
+							desc: "Above CPU & GPU dials"
+						},
+						{
+							key: "showRam",
+							label: "Memory (RAM)",
+							desc: "Below dials & free bar"
+						},
+						{
+							key: "showCpuTemp",
+							label: "CPU temperature",
+							desc: "Small circle matching CPU"
+						},
+						{
+							key: "showBatteryTemp",
+							label: "Battery temperature",
+							desc: "Small circle below CPU temp"
+						},
+						{
+							key: "showBatteryStatus",
+							label: "Battery %",
+							desc: "Percent & charging status"
+						},
+						{
+							key: "showClock",
+							label: "Current time",
+							desc: "Clock inside sidebar header"
+						}
+					].map((item) => {
+						const enabled = settings[item.key] ?? true;
+						return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex items-center justify-between gap-3 rounded-xl bg-[#0B0D10] border border-white/[0.07] px-3.5 py-3",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "min-w-0",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+									className: "text-xs font-semibold text-slate-100 truncate",
+									children: item.label
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+									className: "text-[11px] text-slate-400 truncate",
+									children: item.desc
+								})]
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+								type: "button",
+								role: "switch",
+								"aria-checked": enabled,
+								"aria-label": `Show ${item.label}`,
+								onClick: () => onUpdateSettings({ [item.key]: !enabled }),
+								className: `relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors cursor-pointer ${enabled ? "" : "bg-white/[0.14]"}`,
+								style: enabled ? { backgroundColor: profile.accentHex } : void 0,
+								children: /* @__PURE__ */ import_jsx_runtime.jsx("span", { className: `inline-block h-4 w-4 rounded-full bg-[#0B0D10] transition-transform duration-150 ${enabled ? "translate-x-5" : "translate-x-1"}` })
+							})]
+						}, item.key);
+					})
+				})]
+			})
+		]
+	});
+}
+// src/components/GamesView.tsx
+function GamesView({ games, activeGameId, onSelectGameAndLoad, onLaunchGame, onUpdateGame, onAddGame, onRemoveGame, onOpenAppPicker, installedAppsCount }) {
+	const [showAddForm, setShowAddForm] = import_react.useState(false);
+	const [name, setName] = import_react.useState("");
+	const [pkg, setPkg] = import_react.useState("");
+	const [genre, setGenre] = import_react.useState("Action");
+	const [selectedMode, setSelectedMode] = import_react.useState("balanced");
+	const [downscaleFactor, setDownscaleFactor] = import_react.useState(.75);
+	const [targetFps, setTargetFps] = import_react.useState(60);
+	const [orientation, setOrientation] = import_react.useState("landscape");
+	const [formError, setFormError] = import_react.useState("");
+	const handleSubmit = (e) => {
+		e.preventDefault();
+		const cleanName = name.trim();
+		const cleanPkg = pkg.trim();
+		if (!cleanName || !cleanPkg) {
+			setFormError("Enter both a game name and its Android package name.");
+			return;
+		}
+		if (!/^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(cleanPkg)) {
+			setFormError("Use a valid package name format, e.g. com.example.game");
+			return;
+		}
+		onAddGame({
+			name: cleanName,
+			packageName: cleanPkg,
+			genre: genre.trim() || "Game",
+			recommendedMode: selectedMode,
+			selectedMode,
+			downscaleFactor: MODE_PROFILES[selectedMode].defaultScale,
+			targetFps,
+			orientation,
+			notes: "Custom profile saved locally for Redmi A2."
+		});
+		setName("");
+		setPkg("");
+		setFormError("");
+		setShowAddForm(false);
+	};
+	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+		className: "space-y-8",
+		children: [
+			/* @__PURE__ */ import_jsx_runtime.jsxs("section", {
+				className: "flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
+					/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+						className: "text-xs font-medium text-slate-400",
+						children: [
+							"Per-game profiles",
+							/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+								"aria-hidden": "true",
+								className: "mx-2 text-slate-600",
+								children: "·"
+							}),
+							"Saved on this device"
+						]
+					}),
+					/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
+						className: "mt-2 text-3xl font-bold tracking-tight text-white",
+						children: "Game profiles"
+					}),
+					/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+						className: "mt-2 max-w-2xl text-sm text-slate-400 leading-relaxed",
+						children: "Pick any installed game from your phone to assign its Normal, Balanced, or Monster profile and FPS cap. Tap any game to tune it or launch with the Vivo-style overlay."
+					})
+				] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex flex-wrap items-center gap-2.5 shrink-0",
+					children: [onOpenAppPicker && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+						type: "button",
+						onClick: onOpenAppPicker,
+						className: "min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[#0B0D10] hover:bg-slate-200 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-md shadow-white/5",
+						children: [
+							/* @__PURE__ */ import_jsx_runtime.jsx(Plus, { className: "w-4 h-4 text-emerald-600" }),
+							"Select from Installed Apps",
+							installedAppsCount !== void 0 && installedAppsCount > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+								className: "font-mono text-xs text-slate-500",
+								children: [
+									"(",
+									installedAppsCount,
+									")"
+								]
+							})
+						]
+					}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+						type: "button",
+						onClick: () => setShowAddForm((prev) => !prev),
+						className: "min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.14] transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+						children: showAddForm ? "Close manual form" : "Manual entry"
+					})]
+				})]
+			}),
+			showAddForm && /* @__PURE__ */ import_jsx_runtime.jsxs("form", {
+				onSubmit: handleSubmit,
+				className: "rounded-2xl bg-[#13171D] border border-white/[0.1] p-6 space-y-5",
+				children: [
+					/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
+						className: "text-base font-semibold text-white",
+						children: "Add custom Android game"
+					}),
+					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3",
+						children: [
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+								htmlFor: "game-name-input",
+								className: "block text-xs font-medium text-slate-400",
+								children: "Game name"
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+								id: "game-name-input",
+								type: "text",
+								value: name,
+								onChange: (e) => setName(e.target.value),
+								placeholder: "Stumble Guys",
+								className: "mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 text-sm text-white placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+							})] }),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+								htmlFor: "game-pkg-input",
+								className: "block text-xs font-medium text-slate-400",
+								children: "Package name"
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+								id: "game-pkg-input",
+								type: "text",
+								value: pkg,
+								onChange: (e) => setPkg(e.target.value),
+								placeholder: "com.kitkagames.fallbuddies",
+								className: "mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 font-mono text-xs text-white placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+							})] }),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+								htmlFor: "game-genre-input",
+								className: "block text-xs font-medium text-slate-400",
+								children: "Genre"
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+								id: "game-genre-input",
+								type: "text",
+								value: genre,
+								onChange: (e) => setGenre(e.target.value),
+								placeholder: "Party / Arcade",
+								className: "mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 text-sm text-white placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+							})] }),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+								htmlFor: "game-mode-select",
+								className: "block text-xs font-medium text-slate-400",
+								children: "Default mode"
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("select", {
+								id: "game-mode-select",
+								value: selectedMode,
+								onChange: (e) => {
+									const m = e.target.value;
+									setSelectedMode(m);
+									setDownscaleFactor(MODE_PROFILES[m].defaultScale);
+								},
+								className: "mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none",
+								children: MODE_ORDER.map((id) => /* @__PURE__ */ import_jsx_runtime.jsxs("option", {
+									value: id,
+									className: "bg-[#0B0D10]",
+									children: [
+										MODE_PROFILES[id].label,
+										" (",
+										MODE_PROFILES[id].cpuPercent,
+										"% target)"
+									]
+								}, id))
+							})] }),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+								htmlFor: "game-fps-select",
+								className: "block text-xs font-medium text-slate-400",
+								children: "FPS cap"
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("select", {
+								id: "game-fps-select",
+								value: targetFps,
+								onChange: (e) => setTargetFps(Number(e.target.value)),
+								className: "mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsx("option", {
+										value: 30,
+										className: "bg-[#0B0D10]",
+										children: "30 Hz"
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("option", {
+										value: 45,
+										className: "bg-[#0B0D10]",
+										children: "45 Hz"
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("option", {
+										value: 60,
+										className: "bg-[#0B0D10]",
+										children: "60 Hz (Panel max)"
+									})
+								]
+							})] }),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+								htmlFor: "game-orientation-select",
+								className: "block text-xs font-medium text-slate-400",
+								children: "Screen layout"
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("select", {
+								id: "game-orientation-select",
+								value: orientation,
+								onChange: (e) => setOrientation(e.target.value),
+								className: "mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("option", {
+									value: "landscape",
+									className: "bg-[#0B0D10]",
+									children: "Landscape (e.g. Free Fire)"
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("option", {
+									value: "portrait",
+									className: "bg-[#0B0D10]",
+									children: "Portrait (e.g. Clash Royale)"
+								})]
+							})] })
+						]
+					}),
+					formError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+						className: "text-xs text-red-400",
+						role: "alert",
+						children: formError
+					}),
+					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex items-center justify-end gap-3 pt-1",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							onClick: () => {
+								setShowAddForm(false);
+								setFormError("");
+							},
+							className: "min-h-[40px] rounded-xl px-4 py-2 text-sm text-slate-400 hover:text-white transition-colors cursor-pointer",
+							children: "Cancel"
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "submit",
+							className: "min-h-[40px] rounded-xl bg-emerald-500 px-5 py-2 text-sm font-semibold text-[#0B0D10] hover:bg-emerald-400 transition-colors cursor-pointer",
+							children: "Save game"
+						})]
+					})
+				]
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+				className: "grid grid-cols-1 gap-4 md:grid-cols-2",
+				children: games.map((game) => {
+					const isCurrent = game.id === activeGameId;
+					const m = MODE_PROFILES[game.selectedMode];
+					return /* @__PURE__ */ import_jsx_runtime.jsxs("article", {
+						className: `rounded-2xl p-5 border transition-colors ${isCurrent ? `bg-[#171C24] ${m.accentBorderClass}` : "bg-[#13171D] border-white/[0.08] hover:border-white/[0.15]"}`,
+						children: [
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex items-start justify-between gap-3",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "min-w-0",
+									children: [
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "flex items-center gap-2 text-xs text-slate-400",
+											children: [
+												/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: game.genre }),
+												/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+													"aria-hidden": "true",
+													children: "·"
+												}),
+												/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+													className: m.accentTextClass,
+													children: isCurrent ? "Active" : `Suggested: ${MODE_PROFILES[game.recommendedMode].label}`
+												})
+											]
+										}),
+										/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
+											className: "mt-1 text-lg font-semibold text-white truncate",
+											children: game.name
+										}),
+										/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+											className: "mt-0.5 font-mono text-[11px] text-slate-400 truncate",
+											children: game.packageName
+										})
+									]
+								}), games.length > 1 && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+									type: "button",
+									onClick: () => onRemoveGame(game.id),
+									"aria-label": `Remove ${game.name}`,
+									className: "min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-white/[0.06] hover:text-red-400 transition-colors cursor-pointer shrink-0",
+									children: /* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "w-4 h-4" })
+								})]
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+								className: "mt-3 text-xs text-slate-400 leading-relaxed",
+								children: game.notes
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "mt-4 grid grid-cols-3 gap-1 rounded-xl bg-[#0B0D10] p-1",
+								children: MODE_ORDER.map((id) => {
+									const active = game.selectedMode === id;
+									const mp = MODE_PROFILES[id];
+									return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+										type: "button",
+										onClick: () => onUpdateGame(game.id, {
+											selectedMode: id,
+											downscaleFactor: mp.defaultScale
+										}),
+										className: `min-h-[36px] rounded-lg px-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${active ? "bg-[#1E242E] text-white" : "text-slate-400 hover:text-slate-200"}`,
+										children: mp.label
+									}, id);
+								})
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3.5 text-xs",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "flex flex-wrap items-center gap-2 font-mono text-slate-400 tabular-nums",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [
+										game.downscaleFactor.toFixed(2),
+										"× (",
+										getResolutionString(game.downscaleFactor),
+										") · ",
+										game.targetFps,
+										" Hz"
+									] }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+										type: "button",
+										onClick: () => onUpdateGame(game.id, { orientation: (game.orientation ?? "landscape") === "landscape" ? "portrait" : "landscape" }),
+										className: "rounded-md bg-white/[0.06] border border-white/[0.1] px-2 py-0.5 text-[10px] font-sans font-medium text-sky-300 hover:bg-white/[0.12] cursor-pointer",
+										title: "Tap to switch sidebar layout between Landscape and Portrait",
+										children: (game.orientation ?? "landscape") === "landscape" ? "Landscape" : "Portrait"
+									})]
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "flex items-center gap-3 shrink-0",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: () => onSelectGameAndLoad(game),
+										className: "inline-flex items-center gap-1 font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap cursor-pointer",
+										children: ["Tune", /* @__PURE__ */ import_jsx_runtime.jsx(ArrowUpRight, { className: "w-3.5 h-3.5" })]
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: () => onLaunchGame(game),
+										className: "min-h-[34px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold text-[#0B0D10] transition-transform active:scale-[0.98] whitespace-nowrap cursor-pointer",
+										style: { backgroundColor: m.accentHex },
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-3 h-3 fill-current" }), "Launch"]
+									})]
+								})]
+							})
+						]
+					}, game.id);
+				})
+			})
+		]
+	});
 }
 // src/components/BackgroundAppsView.tsx
 function BackgroundAppsView({ apps, activeGameName, activeGamePackage, onToggleRestrictDuringGame, onToggleProtected, onStopApp, onStopMultiple, onRestoreApp, onRestoreAll, onAddApp, onMergeDetectedApps, onOpenAppPicker, installedAppsCount }) {
@@ -34365,7 +34414,7 @@ function(t) {
 	}, t.allowFsRead = void 0, t.loadImageFile = t.loadFile;
 }(E.API), function(e) {
 	function r() {
-		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-D39Gu6Fg.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
+		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-gp4xOwly.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
 			return Promise.reject(/* @__PURE__ */ new Error("Could not load html2canvas: " + t));
 		}).then(function(t) {
 			return t.default ? t.default : t;
@@ -35537,7 +35586,7 @@ function(t) {
 		ignoreAnimation: !0,
 		ignoreDimensions: !0
 	}, d = this;
-	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-Bv7vPl82.js"), [])).catch(function(t) {
+	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-ZVaOYMsK.js"), [])).catch(function(t) {
 		return Promise.reject(/* @__PURE__ */ new Error("Could not load canvg: " + t));
 	}).then(function(t) {
 		return t.default ? t.default : t;
@@ -38867,7 +38916,7 @@ function CommandsView({ mode, activeGame, games, restrictedPackages, protectedPa
 		try {
 			const res = await grantOverlayViaShizuku();
 			await refreshShizuku();
-			setShizukuFeedback(res.overlayGranted ? "Overlay + Usage stats granted on Android Go via Shizuku." : `Result: ${res.output || "Open Android Settings -> Display over other apps for A2 Tune."}`);
+			setShizukuFeedback(res.standaloneReady ? res.writeSecureGranted ? "All one-time permissions granted! Auto-watcher, overlay, RAM clear, DND, and display toggles now run even with Shizuku turned OFF." : "Overlay & Usage Stats granted! Auto-watcher, overlay, and RAM clear now run even with Shizuku turned OFF." : `Result: ${res.output || "Open Android Settings -> Display over other apps for A2 Tune."}`);
 		} catch (err) {
 			setShizukuFeedback(err instanceof Error ? err.message : "Grant Shizuku first.");
 		}
@@ -39103,7 +39152,7 @@ function CommandsView({ mode, activeGame, games, restrictedPackages, protectedPa
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 							className: "mt-1 text-xs text-slate-400 leading-relaxed",
-							children: nativeAndroid ? "Connect Shizuku once so A2 Tune automatically detects library game launch/close, applies modes, toggles Do Not Disturb, and restricts selected non-system apps." : "The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK workflow are already built into this project so you can compile the APK in the cloud directly from your phone."
+							children: nativeAndroid ? "Grant permissions once with Shizuku so auto-detection, overlay, RAM clearing, DND, and GPU toggles keep working even when Shizuku is turned OFF. Keep Shizuku running only when you also want internal cache trimming (pm trim-caches), force-stop, or Android Game Mode." : "The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK workflow are already built into this project so you can compile the APK in the cloud directly from your phone."
 						})
 					] }), nativeAndroid && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 						type: "button",
@@ -39132,10 +39181,10 @@ function CommandsView({ mode, activeGame, games, restrictedPackages, protectedPa
 									className: "rounded-xl bg-[#0B0D10] border border-white/[0.06] p-3.5",
 									children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 										className: "text-slate-400",
-										children: "Android Go Overlay"
+										children: "No-Shizuku Permissions"
 									}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 										className: "mt-1 font-semibold text-white",
-										children: shizukuStatus?.overlayGranted ? "Allowed" : "Needs grant via Shizuku"
+										children: shizukuStatus?.standaloneReady ? shizukuStatus.writeSecureGranted ? "All granted · Ready" : "Overlay + Usage ready" : shizukuStatus?.overlayGranted ? "Overlay only · Grant all" : "Tap Grant All Once"
 									})]
 								}),
 								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -39162,8 +39211,8 @@ function CommandsView({ mode, activeGame, games, restrictedPackages, protectedPa
 								/* @__PURE__ */ import_jsx_runtime.jsx("button", {
 									type: "button",
 									onClick: handleGrantOverlay,
-									className: "min-h-[38px] rounded-xl bg-white/[0.08] px-4 text-xs font-medium text-white hover:bg-white/[0.14] cursor-pointer",
-									children: "Grant Overlay (Android Go)"
+									className: "min-h-[38px] rounded-xl bg-emerald-500/20 border border-emerald-500/40 px-4 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30 cursor-pointer",
+									children: "Grant All Once (No-Shizuku)"
 								}),
 								/* @__PURE__ */ import_jsx_runtime.jsx("button", {
 									type: "button",
@@ -39576,8 +39625,8 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 			const t2 = window.setTimeout(() => {
 				setCapsuleState({
 					key: 2,
-					title: "All apps cache memory cleared",
-					detail: `Freed ~${initialProfile.cacheClearedMb} MB · Non-system only${protectedCount > 0 ? ` · ${protectedCount} protected skipped` : ""}`,
+					title: settings.clearRamOnBoost ? "Cache & RAM cleared" : "Cache memory cleared",
+					detail: settings.clearRamOnBoost ? `~${initialProfile.cacheClearedMb} MB cache · BG RAM trimmed${protectedCount > 0 ? ` · ${protectedCount} protected kept` : ""}` : `Freed ~${initialProfile.cacheClearedMb} MB · Non-system only${protectedCount > 0 ? ` · ${protectedCount} protected skipped` : ""}`,
 					stageIndex: 1,
 					totalStages: 3,
 					accentColor: "#38BDF8",
@@ -39799,10 +39848,13 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 	};
 	const handleClearCache = () => {
 		const protectedPkgs = bgApps.filter((a) => a.protectedFromCleanup).map((a) => a.packageName);
-		if (isNativeAndroid()) clearNonSystemCacheViaShizuku(game.packageName, protectedPkgs);
+		if (isNativeAndroid()) {
+			if (settings.clearRamOnBoost) clearRamAndCacheNative(game.packageName, protectedPkgs);
+			else clearNonSystemCacheViaShizuku(game.packageName, protectedPkgs);
+		}
 		const extra = mode === "monster" ? 64 : mode === "balanced" ? 48 : 32;
 		setBonusRamMb(extra);
-		showPrompt("Non-system cache cleared", `Freed ~${profile.cacheClearedMb + extra} MB · ${protectedPkgs.length} protected & system skipped`, "#38BDF8");
+		showPrompt(settings.clearRamOnBoost ? "Cache & RAM cleared" : "Non-system cache cleared", settings.clearRamOnBoost ? `Freed ~${profile.cacheClearedMb + extra} MB · BG RAM trimmed · ${protectedPkgs.length} protected kept` : `Freed ~${profile.cacheClearedMb + extra} MB · ${protectedPkgs.length} protected & system skipped`, "#38BDF8");
 	};
 	const handleModeSwitchInSidebar = (nextMode) => {
 		const nextProfile = MODE_PROFILES[nextMode];
@@ -40077,7 +40129,7 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 					children: /* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "w-4 h-4" })
 				}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
 					className: "text-[10px] font-semibold text-white leading-tight",
-					children: "Clear Cache"
+					children: settings.clearRamOnBoost ? "Cache + RAM" : "Clear Cache"
 				})]
 			}),
 			/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
@@ -40623,6 +40675,7 @@ function getDefaultSettings(mode) {
 	const p = MODE_PROFILES[mode];
 	return {
 		autoBoostOnLaunch: true,
+		clearRamOnBoost: true,
 		blockNotificationsDnd: false,
 		forceGpuRendering: p.forceGpuRendering,
 		disableHwOverlays: p.disableHwOverlays,
@@ -40640,6 +40693,7 @@ function getDefaultSettings(mode) {
 function preserveUserPrefs(prev) {
 	return {
 		autoBoostOnLaunch: prev.autoBoostOnLaunch,
+		clearRamOnBoost: prev.clearRamOnBoost,
 		blockNotificationsDnd: prev.blockNotificationsDnd,
 		showFps: prev.showFps,
 		showRam: prev.showRam,
@@ -40997,8 +41051,11 @@ function App() {
 		if (isNativeAndroid()) {
 			if (settings.blockNotificationsDnd) setDoNotDisturbViaShizuku(true);
 			if (settings.autoBoostOnLaunch) {
-				clearNonSystemCacheViaShizuku(target.packageName, protectedPackages);
-				closeBackgroundAppsViaShizuku(target.packageName, protectedPackages);
+				if (settings.clearRamOnBoost) clearRamAndCacheNative(target.packageName, protectedPackages);
+				else {
+					clearNonSystemCacheViaShizuku(target.packageName, protectedPackages);
+					closeBackgroundAppsViaShizuku(target.packageName, protectedPackages);
+				}
 			}
 			setNativeWatcherEnabled(true);
 			launchNativeApp(target.packageName).then((launched) => {
@@ -41156,6 +41213,7 @@ function App() {
 						runningBgCount,
 						restrictedBgCount: restrictedPackages.length,
 						protectedBgCount: protectedPackages.length,
+						protectedPackages,
 						onLaunchGame: () => handleLaunchGame()
 					}),
 					activeTab === "games" && /* @__PURE__ */ import_jsx_runtime.jsx(GamesView, {

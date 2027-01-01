@@ -84,8 +84,10 @@ export function CommandsView({
       const res = await grantOverlayViaShizuku();
       await refreshShizuku();
       setShizukuFeedback(
-        res.overlayGranted
-          ? 'Overlay + Usage stats granted on Android Go via Shizuku.'
+        res.standaloneReady
+          ? res.writeSecureGranted
+            ? 'All one-time permissions granted! Auto-watcher, overlay, RAM clear, DND, and display toggles now run even with Shizuku turned OFF.'
+            : 'Overlay & Usage Stats granted! Auto-watcher, overlay, and RAM clear now run even with Shizuku turned OFF.'
           : `Result: ${res.output || 'Open Android Settings -> Display over other apps for A2 Tune.'}`,
       );
     } catch (err) {
@@ -356,7 +358,7 @@ export function CommandsView({
             </h2>
             <p className="mt-1 text-xs text-slate-400 leading-relaxed">
               {nativeAndroid
-                ? 'Connect Shizuku once so A2 Tune automatically detects library game launch/close, applies modes, toggles Do Not Disturb, and restricts selected non-system apps.'
+                ? 'Grant permissions once with Shizuku so auto-detection, overlay, RAM clearing, DND, and GPU toggles keep working even when Shizuku is turned OFF. Keep Shizuku running only when you also want internal cache trimming (pm trim-caches), force-stop, or Android Game Mode.'
                 : 'The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK workflow are already built into this project so you can compile the APK in the cloud directly from your phone.'}
             </p>
           </div>
@@ -393,9 +395,15 @@ export function CommandsView({
                 </p>
               </div>
               <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-3.5">
-                <p className="text-slate-400">Android Go Overlay</p>
+                <p className="text-slate-400">No-Shizuku Permissions</p>
                 <p className="mt-1 font-semibold text-white">
-                  {shizukuStatus?.overlayGranted ? 'Allowed' : 'Needs grant via Shizuku'}
+                  {shizukuStatus?.standaloneReady
+                    ? shizukuStatus.writeSecureGranted
+                      ? 'All granted · Ready'
+                      : 'Overlay + Usage ready'
+                    : shizukuStatus?.overlayGranted
+                      ? 'Overlay only · Grant all'
+                      : 'Tap Grant All Once'}
                 </p>
               </div>
               <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-3.5">
@@ -421,9 +429,9 @@ export function CommandsView({
               <button
                 type="button"
                 onClick={handleGrantOverlay}
-                className="min-h-[38px] rounded-xl bg-white/[0.08] px-4 text-xs font-medium text-white hover:bg-white/[0.14] cursor-pointer"
+                className="min-h-[38px] rounded-xl bg-emerald-500/20 border border-emerald-500/40 px-4 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30 cursor-pointer"
               >
-                Grant Overlay (Android Go)
+                Grant All Once (No-Shizuku)
               </button>
               <button
                 type="button"

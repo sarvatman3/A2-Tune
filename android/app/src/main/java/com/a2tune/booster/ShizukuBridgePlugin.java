@@ -1,5 +1,8 @@
 package com.a2tune.booster;
 
+import android.Manifest;
+import android.app.ActivityManager;
+import android.app.AppOpsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -7,6 +10,8 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.os.Build;
+import android.os.Environment;
+import android.os.StatFs;
 import android.provider.Settings;
 
 import com.getcapacitor.JSArray;
@@ -67,19 +72,63 @@ public class ShizukuBridgePlugin extends Plugin {
         super.handleOnDestroy();
     }
 
+    private boolean isOverlayAllowed(Context ctx) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return true;
+        }
+        if (Settings.canDrawOverlays(ctx)) {
+            return true;
+        }
+        try {
+            AppOpsManager appOps = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
+            if (appOps != null) {
+                int mode = appOps.checkOpNoThrow(
+                        AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+                        android.os.Process.myUid(),
+                        ctx.getPackageName()
+                );
+                return mode == AppOpsManager.MODE_ALLOWED;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private boolean isUsageStatsAllowed(Context ctx) {
+        try {
+            AppOpsManager appOps = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
+            if (appOps != null) {
+                int mode = appOps.checkOpNoThrow(
+                        AppOpsManager.OPSTR_GET_USAGE_STATS,
+                        android.os.Process.myUid(),
+                        ctx.getPackageName()
+                );
+                return mode == AppOpsManager.MODE_ALLOWED;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     @PluginMethod
     public void getStatus(PluginCall call) {
+        Context ctx = getContext();
         JSObject res = new JSObject();
         boolean available = ShizukuHolder.isAvailable();
         boolean granted = ShizukuHolder.hasPermission();
-        boolean overlayAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
-                || Settings.canDrawOverlays(getContext());
-        SharedPreferences prefs = getContext().getSharedPreferences(
+        boolean overlayAllowed = isOverlayAllowed(ctx);
+        boolean usageAllowed = isUsageStatsAllowed(ctx);
+        boolean writeSecureAllowed = ctx.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                == PackageManager.PERMISSION_GRANTED;
+        SharedPreferences prefs = ctx.getSharedPreferences(
                 GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
 
         res.put("shizukuAvailable", available);
         res.put("shizukuGranted", granted);
         res.put("overlayGranted", overlayAllowed);
+        res.put("usageStatsGranted", usageAllowed);
+        res.put("writeSecureGranted", writeSecureAllowed);
+        res.put("standaloneReady", overlayAllowed && usageAllowed);
         res.put("watcherEnabled", prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false));
         res.put("watcherRunning", GameWatcherService.isServiceRunning());
         res.put("activeGamePackage", GameWatcherService.getCurrentActiveGamePkg());
@@ -114,17 +163,146 @@ public class ShizukuBridgePlugin extends Plugin {
             return;
         }
         executor.execute(() -> {
-            String pkg = getContext().getPackageName();
+            Context ctx = getContext();
+            String pkg = ctx.getPackageName();
             String out = ShizukuHolder.exec(
-                    getContext(),
-                    "cmd appops set " + pkg + " SYSTEM_ALERT_WINDOW allow && "
-                            + "cmd appops set " + pkg + " GET_USAGE_STATS allow"
+                    ctx,
+                    "cmd appops set " + pkg + " SYSTEM_ALERT_WINDOW allow 2>/dev/null; "
+                            + "cmd appops set " + pkg + " GET_USAGE_STATS allow 2>/dev/null; "
+                            + "cmd appops set " + pkg + " RUN_IN_BACKGROUND allow 2>/dev/null; "
+                            + "cmd appops set " + pkg + " RUN_ANY_IN_BACKGROUND allow 2>/dev/null; "
+                            + "pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS 2>/dev/null; "
+                            + "pm grant " + pkg + " android.permission.POST_NOTIFICATIONS 2>/dev/null; "
+                            + "pm grant " + pkg + " android.permission.PACKAGE_USAGE_STATS 2>/dev/null; "
+                            + "cmd notification allow_dnd " + pkg + " 2>/dev/null; "
+                            + "dumpsys deviceidle whitelist +" + pkg + " 2>/dev/null; "
+                            + "am set-standby-bucket " + pkg + " active 2>/dev/null"
             );
-            boolean overlayAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
-                    || Settings.canDrawOverlays(getContext());
+            boolean overlayAllowed = isOverlayAllowed(ctx);
+            boolean usageAllowed = isUsageStatsAllowed(ctx);
+            boolean writeSecureAllowed = ctx.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                    == PackageManager.PERMISSION_GRANTED;
             JSObject res = new JSObject();
             res.put("overlayGranted", overlayAllowed);
+            res.put("usageStatsGranted", usageAllowed);
+            res.put("writeSecureGranted", writeSecureAllowed);
+            res.put("standaloneReady", overlayAllowed && usageAllowed);
             res.put("output", out);
+            call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void clearRamAndCache(PluginCall call) {
+        String activeGamePkg = call.getString("activeGamePackage", "");
+        JSArray protectedArr = call.getArray("protectedPackages");
+        Set<String> skip = new HashSet<>();
+        skip.add(getContext().getPackageName());
+        if (activeGamePkg != null && SAFE_PKG.matcher(activeGamePkg.trim()).matches()) {
+            skip.add(activeGamePkg.trim());
+        }
+        if (protectedArr != null) {
+            for (int i = 0; i < protectedArr.length(); i++) {
+                String p = protectedArr.optString(i, "").trim();
+                if (SAFE_PKG.matcher(p).matches()) {
+                    skip.add(p);
+                }
+            }
+        }
+
+        executor.execute(() -> {
+            Context ctx = getContext();
+            ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            ActivityManager.MemoryInfo miBefore = new ActivityManager.MemoryInfo();
+            long beforeRam = 0L;
+            if (am != null) {
+                am.getMemoryInfo(miBefore);
+                beforeRam = miBefore.availMem;
+            }
+            long beforeData = 0L;
+            try {
+                beforeData = new StatFs(Environment.getDataDirectory().getPath()).getAvailableBytes();
+            } catch (Exception ignored) {
+            }
+
+            boolean usedShizuku = ShizukuHolder.hasPermission();
+            Set<String> thirdParty = new HashSet<>();
+            PackageManager pm = ctx.getPackageManager();
+            if (usedShizuku) {
+                String pkgsOut = ShizukuHolder.exec(ctx, "pm list packages -3");
+                if (pkgsOut != null && !pkgsOut.startsWith("ERROR:")) {
+                    for (String line : pkgsOut.split("\n")) {
+                        String clean = line.replace("package:", "").trim();
+                        if (SAFE_PKG.matcher(clean).matches()) {
+                            thirdParty.add(clean);
+                        }
+                    }
+                }
+            }
+            try {
+                Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+                mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+                for (ResolveInfo ri : pm.queryIntentActivities(mainIntent, 0)) {
+                    if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                        String pkg = ri.activityInfo.packageName;
+                        try {
+                            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                            if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0) {
+                                thirdParty.add(pkg);
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+
+            int stoppedCount = 0;
+            StringBuilder shizukuCmd = new StringBuilder();
+            if (usedShizuku) {
+                shizukuCmd.append("(pm trim-caches 999999999999 2>/dev/null || cmd package trim-caches 999999999999 2>/dev/null); ");
+            }
+            for (String pkg : thirdParty) {
+                if (skip.contains(pkg)) continue;
+                if (am != null) {
+                    try {
+                        am.killBackgroundProcesses(pkg);
+                        stoppedCount++;
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (usedShizuku) {
+                    shizukuCmd.append("rm -rf \"/sdcard/Android/data/").append(pkg).append("/cache/\"* 2>/dev/null; ");
+                    shizukuCmd.append("am force-stop ").append(pkg).append(" 2>/dev/null; ");
+                }
+            }
+            if (usedShizuku && shizukuCmd.length() > 0) {
+                ShizukuHolder.exec(ctx, shizukuCmd.toString());
+            }
+            try {
+                Thread.sleep(220L);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+
+            long afterRam = beforeRam;
+            if (am != null) {
+                ActivityManager.MemoryInfo miAfter = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(miAfter);
+                afterRam = miAfter.availMem;
+            }
+            long afterData = beforeData;
+            try {
+                afterData = new StatFs(Environment.getDataDirectory().getPath()).getAvailableBytes();
+            } catch (Exception ignored) {
+            }
+
+            JSObject res = new JSObject();
+            res.put("usedShizuku", usedShizuku);
+            res.put("stoppedCount", stoppedCount);
+            res.put("freedRamMb", Math.max(0L, (afterRam - beforeRam) / (1024L * 1024L)));
+            res.put("freedCacheMb", Math.max(0L, (afterData - beforeData) / (1024L * 1024L)));
+            res.put("availableRamMb", afterRam / (1024L * 1024L));
             call.resolve(res);
         });
     }
@@ -284,6 +462,9 @@ public class ShizukuBridgePlugin extends Plugin {
         Boolean blockDnd = call.getBoolean("blockNotificationsDnd", false);
         ed.putBoolean(GameWatcherService.KEY_BLOCK_DND, Boolean.TRUE.equals(blockDnd));
 
+        Boolean clearRam = call.getBoolean("clearRamOnBoost", true);
+        ed.putBoolean(GameWatcherService.KEY_CLEAR_RAM_ON_BOOST, !Boolean.FALSE.equals(clearRam));
+
         ed.putBoolean(GameWatcherService.KEY_SHOW_FPS, !Boolean.FALSE.equals(call.getBoolean("showFps", true)));
         ed.putBoolean(GameWatcherService.KEY_SHOW_RAM, !Boolean.FALSE.equals(call.getBoolean("showRam", true)));
         ed.putBoolean(GameWatcherService.KEY_SHOW_CPU_TEMP, !Boolean.FALSE.equals(call.getBoolean("showCpuTemp", true)));
@@ -405,6 +586,16 @@ public class ShizukuBridgePlugin extends Plugin {
                 getContext().startForegroundService(serviceIntent);
             } else {
                 getContext().startService(serviceIntent);
+            }
+            if (ShizukuHolder.hasPermission()) {
+                final String pkg = getContext().getPackageName();
+                executor.execute(() -> ShizukuHolder.exec(
+                        getContext(),
+                        "dumpsys deviceidle whitelist +" + pkg + " 2>/dev/null; "
+                                + "cmd appops set " + pkg + " RUN_IN_BACKGROUND allow 2>/dev/null; "
+                                + "cmd appops set " + pkg + " RUN_ANY_IN_BACKGROUND allow 2>/dev/null; "
+                                + "am set-standby-bucket " + pkg + " active 2>/dev/null"
+                ));
             }
         } else {
             getContext().stopService(serviceIntent);

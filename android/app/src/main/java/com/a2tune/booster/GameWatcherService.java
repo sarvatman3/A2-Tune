@@ -1,6 +1,7 @@
 package com.a2tune.booster;
 
 import android.app.ActivityManager;
+import android.app.AlarmManager;
 import android.app.AppOpsManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -10,11 +11,14 @@ import android.app.Service;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
+import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -26,9 +30,13 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.os.StatFs;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Choreographer;
@@ -49,9 +57,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -68,6 +78,7 @@ public class GameWatcherService extends Service {
     public static final String KEY_FORCE_GPU = "force_gpu";
     public static final String KEY_DISABLE_HW_OVERLAYS = "disable_hw_overlays";
     public static final String KEY_BLOCK_DND = "block_notifications_dnd";
+    public static final String KEY_CLEAR_RAM_ON_BOOST = "clear_ram_on_boost";
     public static final String KEY_SHOW_FPS = "show_fps";
     public static final String KEY_SHOW_RAM = "show_ram";
     public static final String KEY_SHOW_CPU_TEMP = "show_cpu_temp";
@@ -75,7 +86,7 @@ public class GameWatcherService extends Service {
     public static final String KEY_SHOW_BATTERY_STATUS = "show_battery_status";
     public static final String KEY_SHOW_CLOCK = "show_clock";
 
-    private static final String CHANNEL_ID = "a2_tune_watcher_channel";
+    private static final String CHANNEL_ID = "a2_tune_watcher_v2";
     private static final int NOTIFICATION_ID = 4201;
     private static final Pattern PKG_PATTERN = Pattern.compile("([a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)+)/");
     private static final Pattern SAFE_PKG = Pattern.compile("^[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+$");
@@ -84,7 +95,10 @@ public class GameWatcherService extends Service {
     private static volatile String currentActiveGamePkg = null;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final AtomicInteger capsuleGeneration = new AtomicInteger(0);
+    private final List<Runnable> capsuleCallbacks = new ArrayList<>();
     private ScheduledExecutorService scheduler;
+    private ExecutorService workerExecutor;
     private WindowManager windowManager;
 
     private View edgeHandleView;
@@ -108,11 +122,11 @@ public class GameWatcherService extends Service {
     private boolean sidebarVisible = false;
     private boolean choreographerActive = false;
     private boolean dndActivatedByBooster = false;
+    private volatile boolean selfWhitelisted = false;
     private long lastFpsSampleNs = 0L;
     private int frameCounter = 0;
     private int latestFps = 60;
     private int nullPollMisses = 0;
-    private int capsuleGeneration = 0;
     private String lastUsageForegroundPkg = null;
     private long lastUsageEventTs = 0L;
 
@@ -130,18 +144,48 @@ public class GameWatcherService extends Service {
         running = true;
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         createNotificationChannel();
-        startForeground(NOTIFICATION_ID, buildNotification("Standby · Booster inactive"));
+        startForeground(NOTIFICATION_ID, buildNotification("Standby · Booster ready"));
+
+        workerExecutor = Executors.newSingleThreadExecutor();
+        workerExecutor.execute(this::ensureSelfWhitelistedOnce);
 
         scheduler = Executors.newSingleThreadScheduledExecutor();
-        scheduler.scheduleWithFixedDelay(this::pollForegroundGame, 1, 1, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(this::pollForegroundGame, 400, 700, TimeUnit.MILLISECONDS);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         updateNotification(currentActiveGamePkg != null
                 ? "Booster active · " + currentActiveGamePkg
-                : "Standby · Booster inactive");
+                : "Standby · Booster ready");
+        if (workerExecutor != null && !workerExecutor.isShutdown() && !selfWhitelisted) {
+            workerExecutor.execute(this::ensureSelfWhitelistedOnce);
+        }
         return START_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (prefs().getBoolean(KEY_WATCHER_ENABLED, false)) {
+            try {
+                Intent restartIntent = new Intent(getApplicationContext(), WatcherRestartReceiver.class);
+                restartIntent.setAction(WatcherRestartReceiver.ACTION_RESTART_WATCHER);
+                PendingIntent pi = PendingIntent.getBroadcast(
+                        getApplicationContext(),
+                        4202,
+                        restartIntent,
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                                ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT
+                                : PendingIntent.FLAG_ONE_SHOT
+                );
+                AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (am != null) {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 800L, pi);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override
@@ -150,10 +194,20 @@ public class GameWatcherService extends Service {
         if (currentActiveGamePkg != null) {
             final String pkg = currentActiveGamePkg;
             currentActiveGamePkg = null;
-            Executors.newSingleThreadExecutor().execute(() -> deactivateGameMode(pkg));
+            ExecutorService cleanup = Executors.newSingleThreadExecutor();
+            cleanup.execute(() -> {
+                try {
+                    deactivateGameMode(pkg);
+                } finally {
+                    cleanup.shutdown();
+                }
+            });
         }
         if (scheduler != null) {
             scheduler.shutdownNow();
+        }
+        if (workerExecutor != null) {
+            workerExecutor.shutdownNow();
         }
         mainHandler.post(this::removeAllOverlays);
         super.onDestroy();
@@ -229,7 +283,15 @@ public class GameWatcherService extends Service {
             nullPollMisses = 0;
         }
 
+        // If the user returned directly to A2 Tune while a game was active, close overlays right away
         if (getPackageName().equals(topPkg)) {
+            if (currentActiveGamePkg != null) {
+                final String previousGame = currentActiveGamePkg;
+                currentActiveGamePkg = null;
+                mainHandler.post(this::removeAllOverlays);
+                updateNotification("Standby · Booster ready");
+                runWorker(() -> deactivateGameMode(previousGame));
+            }
             return;
         }
 
@@ -237,17 +299,17 @@ public class GameWatcherService extends Service {
         boolean inLibrary = isLibraryGame(topPkg, library);
 
         if (inLibrary && !topPkg.equals(currentActiveGamePkg)) {
-            if (currentActiveGamePkg != null) {
-                deactivateGameMode(currentActiveGamePkg);
-            }
+            final String previousGame = currentActiveGamePkg;
             currentActiveGamePkg = topPkg;
             final String launchGamePkg = topPkg;
             final String launchMode = prefs().getString(KEY_MODE, "balanced");
             final boolean launchDnd = prefs().getBoolean(KEY_BLOCK_DND, false);
-            final int gen = ++capsuleGeneration;
+            final int gen = capsuleGeneration.incrementAndGet();
             updateNotification("Booster active · " + launchGamePkg);
-            // Stage 1 immediately: A2 Tune activated
+
+            // Show Stage 1 immediately and ALWAYS arm a hard safety hide timer so capsule never gets stuck
             mainHandler.post(() -> {
+                cancelCapsuleTasks();
                 showStagedBoostCapsule(
                         "A2 Tune activated",
                         launchGamePkg + " · " + launchMode.toUpperCase(Locale.US) + (launchDnd ? " · DND ON" : ""),
@@ -256,15 +318,75 @@ public class GameWatcherService extends Service {
                         gen
                 );
                 attachEdgeHandle();
+                scheduleCapsuleTask(() -> {
+                    if (gen == capsuleGeneration.get()) {
+                        hideBoostCapsuleAnimated();
+                    }
+                }, 6500L);
             });
-            // Run actual activation, non-system cache clear, and background app force-stop
-            activateGameMode(launchGamePkg, gen);
+
+            // Offload all blocking Shizuku work to the single worker thread so polling stays instant
+            runWorker(() -> {
+                if (previousGame != null) {
+                    deactivateGameMode(previousGame);
+                }
+                activateGameMode(launchGamePkg, gen);
+            });
         } else if (!inLibrary && currentActiveGamePkg != null) {
-            String previousGame = currentActiveGamePkg;
+            final String previousGame = currentActiveGamePkg;
             currentActiveGamePkg = null;
-            deactivateGameMode(previousGame);
-            updateNotification("Standby · Booster inactive");
+            // Remove overlay and reset notification IMMEDIATELY before Shizuku restoration finishes
             mainHandler.post(this::removeAllOverlays);
+            updateNotification("Standby · Booster ready");
+            runWorker(() -> deactivateGameMode(previousGame));
+        }
+    }
+
+    private void runWorker(Runnable task) {
+        if (workerExecutor != null && !workerExecutor.isShutdown()) {
+            workerExecutor.execute(task);
+        }
+    }
+
+    private void ensureSelfWhitelistedOnce() {
+        if (selfWhitelisted || !ShizukuHolder.hasPermission()) {
+            return;
+        }
+        String pkg = getPackageName();
+        String out = ShizukuHolder.exec(
+                this,
+                "dumpsys deviceidle whitelist +" + pkg + " 2>/dev/null; "
+                        + "cmd appops set " + pkg + " RUN_IN_BACKGROUND allow 2>/dev/null; "
+                        + "cmd appops set " + pkg + " RUN_ANY_IN_BACKGROUND allow 2>/dev/null; "
+                        + "cmd appops set " + pkg + " SYSTEM_ALERT_WINDOW allow 2>/dev/null; "
+                        + "cmd appops set " + pkg + " GET_USAGE_STATS allow 2>/dev/null; "
+                        + "am set-standby-bucket " + pkg + " active 2>/dev/null"
+        );
+        if (out != null && !out.startsWith("ERROR:")) {
+            selfWhitelisted = true;
+        }
+    }
+
+    private PowerManager.WakeLock acquireShortWakeLock(long timeoutMs) {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                PowerManager.WakeLock wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "a2tune:boost");
+                wl.setReferenceCounted(false);
+                wl.acquire(timeoutMs);
+                return wl;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private void releaseWakeLock(PowerManager.WakeLock wl) {
+        try {
+            if (wl != null && wl.isHeld()) {
+                wl.release();
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -312,28 +434,50 @@ public class GameWatcherService extends Service {
                 if (events != null) {
                     UsageEvents.Event event = new UsageEvents.Event();
                     String lastResumed = null;
+                    long lastResumedTs = 0L;
                     long maxTs = lastUsageEventTs;
+                    boolean currentGamePaused = false;
                     while (events.hasNextEvent()) {
                         events.getNextEvent(event);
                         int type = event.getEventType();
+                        long evTs = event.getTimeStamp();
+                        String pkgName = event.getPackageName();
+                        if (pkgName == null || !SAFE_PKG.matcher(pkgName).matches()) {
+                            continue;
+                        }
                         if (type == UsageEvents.Event.ACTIVITY_RESUMED
                                 || type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-                            String pkgName = event.getPackageName();
-                            if (pkgName != null && SAFE_PKG.matcher(pkgName).matches()) {
-                                lastResumed = pkgName;
-                                if (event.getTimeStamp() > maxTs) {
-                                    maxTs = event.getTimeStamp();
-                                }
+                            lastResumed = pkgName;
+                            lastResumedTs = evTs;
+                            if (pkgName.equals(lastUsageForegroundPkg)) {
+                                currentGamePaused = false;
+                            }
+                            if (evTs > maxTs) {
+                                maxTs = evTs;
+                            }
+                        } else if (type == UsageEvents.Event.ACTIVITY_PAUSED
+                                || type == UsageEvents.Event.MOVE_TO_BACKGROUND
+                                || type == UsageEvents.Event.ACTIVITY_STOPPED) {
+                            if (evTs > maxTs) {
+                                maxTs = evTs;
+                            }
+                            if (pkgName.equals(lastUsageForegroundPkg) && evTs >= lastResumedTs) {
+                                currentGamePaused = true;
                             }
                         }
                     }
-                    if (lastResumed != null) {
+                    lastUsageEventTs = maxTs;
+                    if (lastResumed != null && !currentGamePaused) {
                         lastUsageForegroundPkg = lastResumed;
-                        lastUsageEventTs = maxTs;
+                    } else if (currentGamePaused && (lastResumed == null || lastResumed.equals(lastUsageForegroundPkg))) {
+                        // Active game paused/stopped without a fresh resume -> clear so dumpsys/AM checks real top app
+                        lastUsageForegroundPkg = null;
+                    } else if (lastResumed != null) {
+                        lastUsageForegroundPkg = lastResumed;
                     }
                 }
 
-                if (lastUsageForegroundPkg == null) {
+                if (lastUsageForegroundPkg == null && currentActiveGamePkg == null) {
                     List<UsageStats> stats = usm.queryUsageStats(
                             UsageStatsManager.INTERVAL_DAILY,
                             now - 30 * 60 * 1000L,
@@ -355,7 +499,7 @@ public class GameWatcherService extends Service {
                     }
                 }
 
-                if (lastUsageForegroundPkg != null && !lastUsageForegroundPkg.equals(getPackageName())) {
+                if (lastUsageForegroundPkg != null) {
                     return lastUsageForegroundPkg;
                 }
             }
@@ -427,150 +571,392 @@ public class GameWatcherService extends Service {
         activateGameMode(gamePkg, -1);
     }
 
-    private void activateGameMode(String gamePkg, int capsuleGen) {
-        SharedPreferences p = prefs();
-        String mode = p.getString(KEY_MODE, "balanced");
-        float scale = p.getFloat(KEY_DOWNSCALE, 0.85f);
-        int refresh = p.getInt(KEY_REFRESH_TARGET, 45);
-        boolean forceGpu = p.getBoolean(KEY_FORCE_GPU, true);
-        boolean disableHw = p.getBoolean(KEY_DISABLE_HW_OVERLAYS, false);
-        boolean blockDnd = p.getBoolean(KEY_BLOCK_DND, false);
+    private long getAvailableDataBytes() {
+        try {
+            StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
+            return stat.getAvailableBytes();
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
 
-        Set<String> protectedSet = new HashSet<>(readStringArrayPref(KEY_PROTECTED_PACKAGES));
-        protectedSet.add(getPackageName());
-        protectedSet.add(gamePkg);
+    private String formatBytesShort(long bytes) {
+        if (bytes >= 1024L * 1024L) {
+            return (bytes / (1024L * 1024L)) + " MB";
+        }
+        if (bytes >= 1024L) {
+            return (bytes / 1024L) + " KB";
+        }
+        return "0 MB";
+    }
 
-        boolean hasShizuku = ShizukuHolder.hasPermission();
-        int clearedCount = 0;
-        int protectedSkipped = 0;
-        int closedCountLocal = 0;
-        final List<String> closedApps = new ArrayList<>();
+    private static final class CacheTrimResult {
+        final int externalAppsCleared;
+        final int protectedSkipped;
+        final long freedBytes;
+        final boolean trimSucceeded;
 
-        if (hasShizuku) {
-            // Apply game mode + display + DND first
-            StringBuilder cmd = new StringBuilder();
-            if ("monster".equals(mode)) {
-                cmd.append("cmd game mode performance ").append(gamePkg).append(" 2>/dev/null; ");
-                cmd.append("cmd power set-fixed-performance-mode-enabled true 2>/dev/null; ");
-                cmd.append(String.format(Locale.US,
-                        "device_config put game_overlay %s mode=2,downscaleFactor=%.2f,fps=%d 2>/dev/null; ",
-                        gamePkg, scale, refresh));
-            } else if ("balanced".equals(mode)) {
-                cmd.append("cmd game mode performance ").append(gamePkg).append(" 2>/dev/null; ");
-                cmd.append("cmd power set-fixed-performance-mode-enabled false 2>/dev/null; ");
-                cmd.append(String.format(Locale.US,
-                        "device_config put game_overlay %s mode=2,downscaleFactor=%.2f,fps=%d 2>/dev/null; ",
-                        gamePkg, scale, refresh));
-            } else {
-                cmd.append("cmd game mode standard ").append(gamePkg).append(" 2>/dev/null; ");
-                cmd.append("cmd power set-fixed-performance-mode-enabled false 2>/dev/null; ");
+        CacheTrimResult(int externalAppsCleared, int protectedSkipped, long freedBytes, boolean trimSucceeded) {
+            this.externalAppsCleared = externalAppsCleared;
+            this.protectedSkipped = protectedSkipped;
+            this.freedBytes = freedBytes;
+            this.trimSucceeded = trimSucceeded;
+        }
+    }
+
+    private long getAvailableRamBytes() {
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                return mi.availMem;
             }
+        } catch (Exception ignored) {
+        }
+        return 0L;
+    }
 
-            cmd.append("settings put global force_gpu_rendering ").append(forceGpu ? "1" : "0").append("; ");
-            cmd.append("settings put global disable_hw_overlays ").append(disableHw ? "1" : "0").append("; ");
-            if (blockDnd) {
-                dndActivatedByBooster = true;
-                cmd.append("cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1; ");
+    private boolean hasWriteSecureSettings() {
+        try {
+            return checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                    == PackageManager.PERMISSION_GRANTED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void applyGlobalSettingStandalone(String key, int value) {
+        if (!hasWriteSecureSettings()) {
+            return;
+        }
+        try {
+            Settings.Global.putInt(getContentResolver(), key, value);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void applyDndStandalone(boolean enable) {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && nm.isNotificationPolicyAccessGranted()) {
+                nm.setInterruptionFilter(enable
+                        ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                        : NotificationManager.INTERRUPTION_FILTER_ALL);
+                return;
             }
-            ShizukuHolder.exec(this, cmd.toString());
+        } catch (Exception ignored) {
+        }
+        applyGlobalSettingStandalone("zen_mode", enable ? 1 : 0);
+    }
 
-            Set<String> thirdParty = fetchThirdPartyPackages();
-
-            // Stage 2: Clear cache folders of all non-system apps (never pm clear, skipping protected/active/system)
-            StringBuilder cacheCmd = new StringBuilder();
-            for (String appPkg : thirdParty) {
-                if (!SAFE_PKG.matcher(appPkg).matches()) continue;
-                if (protectedSet.contains(appPkg)) {
-                    if (!appPkg.equals(getPackageName()) && !appPkg.equals(gamePkg)) {
-                        protectedSkipped++;
+    private Set<String> fetchNonSystemPackagesNoShizuku() {
+        Set<String> result = new HashSet<>();
+        try {
+            PackageManager pm = getPackageManager();
+            Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+            mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+            for (ResolveInfo ri : pm.queryIntentActivities(mainIntent, 0)) {
+                if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                    String pkg = ri.activityInfo.packageName;
+                    try {
+                        ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                        if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0 && SAFE_PKG.matcher(pkg).matches()) {
+                            result.add(pkg);
+                        }
+                    } catch (Exception ignored) {
                     }
-                    continue;
                 }
-                cacheCmd.append("rm -rf \"/sdcard/Android/data/").append(appPkg).append("/cache/\"* 2>/dev/null; ");
-                clearedCount++;
             }
-            if (cacheCmd.length() > 0) {
-                ShizukuHolder.exec(this, cacheCmd.toString());
-            }
+        } catch (Exception ignored) {
+        }
+        return result;
+    }
 
-            // Stage 3: Force-stop running non-system background apps (e.g., Instagram), keeping protected & active game
+    private static final class RamClearResult {
+        final int killedApps;
+        final long freedBytes;
+
+        RamClearResult(int killedApps, long freedBytes) {
+            this.killedApps = killedApps;
+            this.freedBytes = freedBytes;
+        }
+    }
+
+    private RamClearResult clearBackgroundRam(Set<String> thirdParty, Set<String> protectedSet, boolean hasShizuku) {
+        long beforeBytes = getAvailableRamBytes();
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        int killed = 0;
+
+        // Works WITHOUT Shizuku via KILL_BACKGROUND_PROCESSES (skips system apps, active game, A2 Tune, and protected apps)
+        if (am != null) {
+            for (String appPkg : thirdParty) {
+                if (!SAFE_PKG.matcher(appPkg).matches() || protectedSet.contains(appPkg)) continue;
+                try {
+                    am.killBackgroundProcesses(appPkg);
+                    killed++;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        // Release any unreferenced Java objects in our own process
+        System.gc();
+
+        // When Shizuku is running, also force-stop any still-running unprotected non-system apps
+        if (hasShizuku && !thirdParty.isEmpty()) {
             Set<String> runningProcs = fetchRunningProcesses();
             StringBuilder stopCmd = new StringBuilder();
             for (String appPkg : thirdParty) {
-                if (!SAFE_PKG.matcher(appPkg).matches()) continue;
-                if (protectedSet.contains(appPkg)) continue;
+                if (!SAFE_PKG.matcher(appPkg).matches() || protectedSet.contains(appPkg)) continue;
                 if (runningProcs.contains(appPkg)) {
                     stopCmd.append("am force-stop ").append(appPkg).append(" 2>/dev/null; ");
-                    closedApps.add(shortAppLabel(appPkg));
-                }
-            }
-
-            // Also enforce game-time background restriction for user-selected apps (unless protected)
-            List<String> restricted = readStringArrayPref(KEY_RESTRICTED_PACKAGES);
-            for (String appPkg : restricted) {
-                if (protectedSet.contains(appPkg)) continue;
-                if (thirdParty.isEmpty() || thirdParty.contains(appPkg)) {
-                    stopCmd.append("cmd appops set ").append(appPkg).append(" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; ");
-                    stopCmd.append("am set-standby-bucket ").append(appPkg).append(" restricted 2>/dev/null; ");
-                    if (!runningProcs.contains(appPkg)) {
-                        stopCmd.append("am force-stop ").append(appPkg).append(" 2>/dev/null; ");
-                    }
                 }
             }
             if (stopCmd.length() > 0) {
                 ShizukuHolder.exec(this, stopCmd.toString());
             }
-            closedCountLocal = closedApps.size();
         }
 
-        if (capsuleGen >= 0) {
-            final int finalCleared = clearedCount;
-            final int finalSkipped = protectedSkipped;
-            final boolean usedShizuku = hasShizuku;
-            mainHandler.postDelayed(() -> {
-                if (capsuleGen != capsuleGeneration) return;
-                String detail = usedShizuku
-                        ? "Cleared " + finalCleared + " non-system app(s)"
-                                + (finalSkipped > 0 ? " · " + finalSkipped + " protected skipped" : "")
-                        : "Overlay active · Start Shizuku for cache clear";
-                updateStagedBoostCapsule(
-                        usedShizuku ? "All apps cache memory cleared" : "Booster overlay active",
-                        detail,
-                        1,
-                        Color.parseColor("#38BDF8")
-                );
-            }, 900);
+        try {
+            Thread.sleep(220L);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
         }
+        long afterBytes = getAvailableRamBytes();
+        return new RamClearResult(killed, Math.max(0L, afterBytes - beforeBytes));
+    }
 
-        if (capsuleGen >= 0) {
-            final int closedCount = closedApps.size();
-            final String sampleText;
-            if (closedCount == 0) {
-                sampleText = "No extra apps running" + (protectedSkipped > 0 ? " · " + protectedSkipped + " protected kept" : "");
-            } else if (closedCount <= 2) {
-                sampleText = "Closed " + closedApps.get(0) + (closedCount == 2 ? ", " + closedApps.get(1) : "")
-                        + (protectedSkipped > 0 ? " · " + protectedSkipped + " protected kept" : "");
-            } else {
-                sampleText = "Closed " + closedApps.get(0) + ", " + closedApps.get(1) + " +" + (closedCount - 2)
-                        + (protectedSkipped > 0 ? " · " + protectedSkipped + " kept" : "");
+    private CacheTrimResult trimAndClearCaches(Set<String> thirdParty, Set<String> protectedSet, String activeGamePkg) {
+        long beforeBytes = getAvailableDataBytes();
+        boolean hasShizuku = ShizukuHolder.hasPermission();
+        boolean trimOk = false;
+
+        if (hasShizuku) {
+            // Step A: Real Android 13 internal cache trim via PackageManager (system UID, never touches logins/data)
+            String trimOut = ShizukuHolder.exec(
+                    this,
+                    "pm trim-caches 999999999999 2>&1 || cmd package trim-caches 999999999999 2>&1"
+            );
+            trimOk = trimOut == null || (!trimOut.startsWith("ERROR:") && !trimOut.toLowerCase(Locale.US).contains("exception"));
+        } else {
+            // Standalone fallback: clear A2 Tune's own cache directory safely
+            try {
+                if (getCacheDir() != null) {
+                    deleteDirContents(getCacheDir());
+                }
+                if (getExternalCacheDir() != null) {
+                    deleteDirContents(getExternalCacheDir());
+                }
+            } catch (Exception ignored) {
             }
-            mainHandler.postDelayed(() -> {
-                if (capsuleGen != capsuleGeneration) return;
-                updateStagedBoostCapsule(
-                        closedCount > 0
-                                ? "Closed " + closedCount + " background app" + (closedCount == 1 ? "" : "s")
-                                : "Background apps checked",
-                        sampleText,
-                        2,
-                        Color.parseColor("#10B981")
-                );
-            }, 2400);
+        }
 
-            // Auto-hide smoothly after Stage 3
-            mainHandler.postDelayed(() -> {
-                if (capsuleGen != capsuleGeneration) return;
-                hideBoostCapsuleAnimated();
-            }, 4100);
+        // Step B: Sweep external cache folders for unprotected non-system apps
+        int externalCount = 0;
+        int protectedSkipped = 0;
+        StringBuilder cacheCmd = new StringBuilder();
+        for (String appPkg : thirdParty) {
+            if (!SAFE_PKG.matcher(appPkg).matches()) continue;
+            if (protectedSet.contains(appPkg)) {
+                if (!appPkg.equals(getPackageName()) && (activeGamePkg == null || !appPkg.equals(activeGamePkg))) {
+                    protectedSkipped++;
+                }
+                continue;
+            }
+            if (hasShizuku) {
+                cacheCmd.append("rm -rf \"/sdcard/Android/data/").append(appPkg).append("/cache/\"* 2>/dev/null; ");
+            }
+            externalCount++;
+        }
+        if (hasShizuku && cacheCmd.length() > 0) {
+            ShizukuHolder.exec(this, cacheCmd.toString());
+        }
+
+        long afterBytes = getAvailableDataBytes();
+        long freedBytes = Math.max(0L, afterBytes - beforeBytes);
+        return new CacheTrimResult(externalCount, protectedSkipped, freedBytes, trimOk);
+    }
+
+    private void deleteDirContents(java.io.File dir) {
+        java.io.File[] files = dir.listFiles();
+        if (files == null) return;
+        for (java.io.File f : files) {
+            if (f.isDirectory()) {
+                deleteDirContents(f);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        }
+    }
+
+    private void activateGameMode(String gamePkg, int capsuleGen) {
+        PowerManager.WakeLock wl = acquireShortWakeLock(15_000L);
+        try {
+            SharedPreferences p = prefs();
+            String mode = p.getString(KEY_MODE, "balanced");
+            float scale = p.getFloat(KEY_DOWNSCALE, 0.85f);
+            int refresh = p.getInt(KEY_REFRESH_TARGET, 45);
+            boolean forceGpu = p.getBoolean(KEY_FORCE_GPU, true);
+            boolean disableHw = p.getBoolean(KEY_DISABLE_HW_OVERLAYS, false);
+            boolean blockDnd = p.getBoolean(KEY_BLOCK_DND, false);
+            boolean clearRam = p.getBoolean(KEY_CLEAR_RAM_ON_BOOST, true);
+
+            Set<String> protectedSet = new HashSet<>(readStringArrayPref(KEY_PROTECTED_PACKAGES));
+            protectedSet.add(getPackageName());
+            protectedSet.add(gamePkg);
+
+            boolean hasShizuku = ShizukuHolder.hasPermission();
+            int protectedSkipped = 0;
+            final List<String> closedApps = new ArrayList<>();
+            Set<String> thirdParty = hasShizuku ? fetchThirdPartyPackages() : fetchNonSystemPackagesNoShizuku();
+            if (thirdParty.isEmpty()) {
+                thirdParty = fetchNonSystemPackagesNoShizuku();
+            }
+
+            if (hasShizuku) {
+                ensureSelfWhitelistedOnce();
+
+                // Stage 1 commands: game mode + display + DND
+                StringBuilder cmd = new StringBuilder();
+                if ("monster".equals(mode)) {
+                    cmd.append("cmd game mode performance ").append(gamePkg).append(" 2>/dev/null; ");
+                    cmd.append("cmd power set-fixed-performance-mode-enabled true 2>/dev/null; ");
+                    cmd.append(String.format(Locale.US,
+                            "device_config put game_overlay %s mode=2,downscaleFactor=%.2f,fps=%d 2>/dev/null; ",
+                            gamePkg, scale, refresh));
+                } else if ("balanced".equals(mode)) {
+                    cmd.append("cmd game mode performance ").append(gamePkg).append(" 2>/dev/null; ");
+                    cmd.append("cmd power set-fixed-performance-mode-enabled false 2>/dev/null; ");
+                    cmd.append(String.format(Locale.US,
+                            "device_config put game_overlay %s mode=2,downscaleFactor=%.2f,fps=%d 2>/dev/null; ",
+                            gamePkg, scale, refresh));
+                } else {
+                    cmd.append("cmd game mode standard ").append(gamePkg).append(" 2>/dev/null; ");
+                    cmd.append("cmd power set-fixed-performance-mode-enabled false 2>/dev/null; ");
+                }
+
+                cmd.append("settings put global force_gpu_rendering ").append(forceGpu ? "1" : "0").append("; ");
+                cmd.append("settings put global disable_hw_overlays ").append(disableHw ? "1" : "0").append("; ");
+                if (blockDnd) {
+                    dndActivatedByBooster = true;
+                    cmd.append("cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1; ");
+                }
+                ShizukuHolder.exec(this, cmd.toString());
+            } else {
+                // Standalone mode (NO Shizuku running): use one-time granted WRITE_SECURE_SETTINGS & NotificationPolicy
+                applyGlobalSettingStandalone("force_gpu_rendering", forceGpu ? 1 : 0);
+                applyGlobalSettingStandalone("disable_hw_overlays", disableHw ? 1 : 0);
+                if (blockDnd) {
+                    dndActivatedByBooster = true;
+                    applyDndStandalone(true);
+                }
+            }
+
+            // Stage 2: Trim caches (with Shizuku) + Clear RAM (works WITH or WITHOUT Shizuku!)
+            CacheTrimResult trim = trimAndClearCaches(thirdParty, protectedSet, gamePkg);
+            protectedSkipped = trim.protectedSkipped;
+            RamClearResult ramResult = clearRam
+                    ? clearBackgroundRam(thirdParty, protectedSet, hasShizuku)
+                    : new RamClearResult(0, 0L);
+
+            if (capsuleGen >= 0) {
+                final String stage2Title;
+                final String stage2Detail;
+                if (hasShizuku) {
+                    if (clearRam) {
+                        stage2Title = "Cache & RAM cleared";
+                        stage2Detail = (trim.freedBytes >= 1024L ? formatBytesShort(trim.freedBytes) + " cache" : "Cache clean")
+                                + " · " + (ramResult.freedBytes >= 1024L ? "+" + formatBytesShort(ramResult.freedBytes) + " RAM" : "RAM trimmed");
+                    } else {
+                        stage2Title = trim.freedBytes >= 1024L
+                                ? "Cleared " + formatBytesShort(trim.freedBytes) + " cache"
+                                : (trim.trimSucceeded ? "Cache trimmed · Already clean" : "External cache cleared");
+                        stage2Detail = (trim.trimSucceeded ? "Internal + " : "")
+                                + trim.externalAppsCleared + " ext. app(s)"
+                                + (protectedSkipped > 0 ? " · " + protectedSkipped + " protected kept" : "");
+                    }
+                } else {
+                    stage2Title = clearRam
+                            ? (ramResult.freedBytes >= 1024L ? "Freed " + formatBytesShort(ramResult.freedBytes) + " RAM" : "RAM trimmed (Standalone)")
+                            : "Booster active (Standalone)";
+                    stage2Detail = "No-Shizuku mode · " + ramResult.killedApps + " BG app(s) trimmed";
+                }
+                mainHandler.post(() -> {
+                    if (capsuleGen != capsuleGeneration.get()) return;
+                    updateStagedBoostCapsule(stage2Title, stage2Detail, 1, Color.parseColor("#38BDF8"));
+                });
+            }
+
+            // Stage 3: Force-stop running non-system apps & apply standby lock when Shizuku is running
+            if (hasShizuku) {
+                Set<String> runningProcs = fetchRunningProcesses();
+                StringBuilder stopCmd = new StringBuilder();
+                for (String appPkg : thirdParty) {
+                    if (!SAFE_PKG.matcher(appPkg).matches()) continue;
+                    if (protectedSet.contains(appPkg)) continue;
+                    if (runningProcs.contains(appPkg)) {
+                        stopCmd.append("am force-stop ").append(appPkg).append(" 2>/dev/null; ");
+                        closedApps.add(shortAppLabel(appPkg));
+                    }
+                }
+
+                // Also enforce game-time background restriction for user-selected apps (unless protected)
+                List<String> restricted = readStringArrayPref(KEY_RESTRICTED_PACKAGES);
+                for (String appPkg : restricted) {
+                    if (protectedSet.contains(appPkg)) continue;
+                    if (thirdParty.isEmpty() || thirdParty.contains(appPkg)) {
+                        stopCmd.append("cmd appops set ").append(appPkg).append(" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; ");
+                        stopCmd.append("am set-standby-bucket ").append(appPkg).append(" restricted 2>/dev/null; ");
+                        if (!runningProcs.contains(appPkg)) {
+                            stopCmd.append("am force-stop ").append(appPkg).append(" 2>/dev/null; ");
+                        }
+                    }
+                }
+                if (stopCmd.length() > 0) {
+                    ShizukuHolder.exec(this, stopCmd.toString());
+                }
+            }
+
+            if (capsuleGen >= 0) {
+                final int closedCount = closedApps.size();
+                final int finalProtectedSkipped = protectedSkipped;
+                final int trimmedCount = ramResult.killedApps;
+                final String sampleText;
+                if (!hasShizuku) {
+                    sampleText = (clearRam ? "Trimmed " + trimmedCount + " app(s) · " : "") + "Swipe left edge for sidebar";
+                } else if (closedCount == 0) {
+                    sampleText = "No extra apps running" + (finalProtectedSkipped > 0 ? " · " + finalProtectedSkipped + " protected kept" : "");
+                } else if (closedCount <= 2) {
+                    sampleText = "Closed " + closedApps.get(0) + (closedCount == 2 ? ", " + closedApps.get(1) : "")
+                            + (finalProtectedSkipped > 0 ? " · " + finalProtectedSkipped + " protected kept" : "");
+                } else {
+                    sampleText = "Closed " + closedApps.get(0) + ", " + closedApps.get(1) + " +" + (closedCount - 2)
+                            + (finalProtectedSkipped > 0 ? " · " + finalProtectedSkipped + " kept" : "");
+                }
+                mainHandler.postDelayed(() -> {
+                    if (capsuleGen != capsuleGeneration.get()) return;
+                    updateStagedBoostCapsule(
+                            !hasShizuku
+                                    ? "Ready to play (No-Shizuku)"
+                                    : (closedCount > 0
+                                            ? "Closed " + closedCount + " background app" + (closedCount == 1 ? "" : "s")
+                                            : "Background apps checked"),
+                            sampleText,
+                            2,
+                            Color.parseColor("#10B981")
+                    );
+                    // Replace safety timer with crisp auto-hide 1.6s after Stage 3
+                    cancelCapsuleTasks();
+                    scheduleCapsuleTask(() -> {
+                        if (capsuleGen == capsuleGeneration.get()) {
+                            hideBoostCapsuleAnimated();
+                        }
+                    }, 1600L);
+                }, hasShizuku ? 350L : 850L);
+            }
+        } finally {
+            releaseWakeLock(wl);
         }
     }
 
@@ -607,29 +993,43 @@ public class GameWatcherService extends Service {
     }
 
     private void deactivateGameMode(String gamePkg) {
-        StringBuilder cmd = new StringBuilder();
-        if (gamePkg != null && SAFE_PKG.matcher(gamePkg).matches()) {
-            cmd.append("cmd game mode standard ").append(gamePkg).append(" 2>/dev/null; ");
+        if (!ShizukuHolder.hasPermission()) {
+            // Standalone restore: revert hardware overlays and turn DND OFF without Shizuku
+            applyGlobalSettingStandalone("disable_hw_overlays", 0);
+            if (dndActivatedByBooster || prefs().getBoolean(KEY_BLOCK_DND, false)) {
+                dndActivatedByBooster = false;
+                applyDndStandalone(false);
+            }
+            return;
         }
-        cmd.append("cmd power set-fixed-performance-mode-enabled false 2>/dev/null; ");
-        cmd.append("settings put global disable_hw_overlays 0; ");
-        if (dndActivatedByBooster || prefs().getBoolean(KEY_BLOCK_DND, false)) {
-            dndActivatedByBooster = false;
-            cmd.append("cmd notification set_dnd off 2>/dev/null || settings put global zen_mode 0; ");
-        }
+        PowerManager.WakeLock wl = acquireShortWakeLock(10_000L);
+        try {
+            StringBuilder cmd = new StringBuilder();
+            if (gamePkg != null && SAFE_PKG.matcher(gamePkg).matches()) {
+                cmd.append("cmd game mode standard ").append(gamePkg).append(" 2>/dev/null; ");
+            }
+            cmd.append("cmd power set-fixed-performance-mode-enabled false 2>/dev/null; ");
+            cmd.append("settings put global disable_hw_overlays 0; ");
+            if (dndActivatedByBooster || prefs().getBoolean(KEY_BLOCK_DND, false)) {
+                dndActivatedByBooster = false;
+                cmd.append("cmd notification set_dnd off 2>/dev/null || settings put global zen_mode 0; ");
+            }
 
-        List<String> restricted = readStringArrayPref(KEY_RESTRICTED_PACKAGES);
-        if (!restricted.isEmpty()) {
-            Set<String> thirdParty = fetchThirdPartyPackages();
-            for (String appPkg : restricted) {
-                if (thirdParty.isEmpty() || thirdParty.contains(appPkg)) {
-                    cmd.append("cmd appops set ").append(appPkg).append(" RUN_ANY_IN_BACKGROUND allow 2>/dev/null; ");
-                    cmd.append("am set-standby-bucket ").append(appPkg).append(" active 2>/dev/null; ");
+            List<String> restricted = readStringArrayPref(KEY_RESTRICTED_PACKAGES);
+            if (!restricted.isEmpty()) {
+                Set<String> thirdParty = fetchThirdPartyPackages();
+                for (String appPkg : restricted) {
+                    if (thirdParty.isEmpty() || thirdParty.contains(appPkg)) {
+                        cmd.append("cmd appops set ").append(appPkg).append(" RUN_ANY_IN_BACKGROUND allow 2>/dev/null; ");
+                        cmd.append("am set-standby-bucket ").append(appPkg).append(" active 2>/dev/null; ");
+                    }
                 }
             }
-        }
 
-        ShizukuHolder.exec(this, cmd.toString());
+            ShizukuHolder.exec(this, cmd.toString());
+        } finally {
+            releaseWakeLock(wl);
+        }
     }
 
     private Set<String> fetchThirdPartyPackages() {
@@ -679,6 +1079,18 @@ public class GameWatcherService extends Service {
                 TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics());
     }
 
+    private void scheduleCapsuleTask(Runnable task, long delayMs) {
+        capsuleCallbacks.add(task);
+        mainHandler.postDelayed(task, delayMs);
+    }
+
+    private void cancelCapsuleTasks() {
+        for (Runnable r : capsuleCallbacks) {
+            mainHandler.removeCallbacks(r);
+        }
+        capsuleCallbacks.clear();
+    }
+
     private void showStagedBoostCapsule(
             String title,
             String detail,
@@ -686,7 +1098,7 @@ public class GameWatcherService extends Service {
             int accent,
             int gen
     ) {
-        if (!canShowOverlay() || windowManager == null || gen != capsuleGeneration) {
+        if (!canShowOverlay() || windowManager == null || gen != capsuleGeneration.get()) {
             return;
         }
         removeBoostCapsuleImmediate();
@@ -779,12 +1191,14 @@ public class GameWatcherService extends Service {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
         );
         lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         lp.y = dp(24);
+
+        // Tap anywhere on the capsule to dismiss immediately
+        outer.setOnClickListener(v -> hideBoostCapsuleAnimated());
 
         outer.setTranslationY(dp(24));
         outer.setAlpha(0f);
@@ -793,7 +1207,7 @@ public class GameWatcherService extends Service {
             windowManager.addView(outer, lp);
             boostToastView = outer;
             capsuleRoot = outer;
-            outer.animate().translationY(0f).alpha(1f).setDuration(240).start();
+            outer.animate().translationY(0f).alpha(1f).setDuration(220).start();
         } catch (Exception ignored) {
         }
     }
@@ -834,18 +1248,25 @@ public class GameWatcherService extends Service {
         viewToRemove.animate()
                 .translationY(dp(28))
                 .alpha(0f)
-                .setDuration(260)
+                .setDuration(220)
                 .withEndAction(() -> {
                     if (boostToastView == viewToRemove) {
                         removeBoostCapsuleImmediate();
                     }
                 })
                 .start();
+        // Backup removal in case system disables animator callbacks on Android Go
+        mainHandler.postDelayed(() -> {
+            if (boostToastView == viewToRemove) {
+                removeBoostCapsuleImmediate();
+            }
+        }, 380L);
     }
 
     private void removeBoostCapsuleImmediate() {
         if (boostToastView != null && windowManager != null) {
             try {
+                boostToastView.animate().cancel();
                 windowManager.removeView(boostToastView);
             } catch (Exception ignored) {
             }
@@ -1167,7 +1588,7 @@ public class GameWatcherService extends Service {
                 }
                 final String activePkg = currentActiveGamePkg;
                 if (activePkg != null) {
-                    Executors.newSingleThreadExecutor().execute(() -> activateGameMode(activePkg));
+                    runWorker(() -> activateGameMode(activePkg));
                 }
                 closeSidebar();
                 openSidebar();
@@ -1195,7 +1616,7 @@ public class GameWatcherService extends Service {
                 prefs().edit().putInt(KEY_REFRESH_TARGET, hz).apply();
                 final String activePkg = currentActiveGamePkg;
                 if (activePkg != null) {
-                    Executors.newSingleThreadExecutor().execute(() -> activateGameMode(activePkg));
+                    runWorker(() -> activateGameMode(activePkg));
                 }
                 closeSidebar();
                 openSidebar();
@@ -1209,30 +1630,39 @@ public class GameWatcherService extends Service {
         LinearLayout tilesRow = new LinearLayout(this);
         tilesRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView clearBtn = makeActionButton("Clear\nCache", "#0E1E1A", "#5510B981", "#34D399");
+        TextView clearBtn = makeActionButton("Cache\n+ RAM", "#0E1E1A", "#5510B981", "#34D399");
         clearBtn.setOnClickListener(v -> {
             if (statusNoteView != null) {
-                statusNoteView.setText("Clearing non-system app caches...");
+                statusNoteView.setText("Clearing cache & RAM...");
             }
-            Executors.newSingleThreadExecutor().execute(() -> {
-                Set<String> thirdParty = fetchThirdPartyPackages();
+            runWorker(() -> {
+                boolean hasShizuku = ShizukuHolder.hasPermission();
+                Set<String> thirdParty = hasShizuku ? fetchThirdPartyPackages() : fetchNonSystemPackagesNoShizuku();
+                if (thirdParty.isEmpty()) {
+                    thirdParty = fetchNonSystemPackagesNoShizuku();
+                }
                 Set<String> skip = new HashSet<>(readStringArrayPref(KEY_PROTECTED_PACKAGES));
                 skip.add(getPackageName());
                 if (currentActiveGamePkg != null) skip.add(currentActiveGamePkg);
-                StringBuilder c = new StringBuilder();
-                int count = 0;
-                for (String pkg : thirdParty) {
-                    if (skip.contains(pkg)) continue;
-                    c.append("rm -rf \"/sdcard/Android/data/").append(pkg).append("/cache/\"* 2>/dev/null; ");
-                    count++;
+                CacheTrimResult trim = trimAndClearCaches(thirdParty, skip, currentActiveGamePkg);
+                RamClearResult ram = clearBackgroundRam(thirdParty, skip, hasShizuku);
+                final String msg;
+                if (hasShizuku) {
+                    String cachePart = trim.freedBytes >= 1024L
+                            ? formatBytesShort(trim.freedBytes) + " cache"
+                            : "Cache clean";
+                    String ramPart = ram.freedBytes >= 1024L
+                            ? "+" + formatBytesShort(ram.freedBytes) + " RAM"
+                            : "RAM trimmed";
+                    msg = cachePart + " · " + ramPart + " · Protected kept";
+                } else {
+                    msg = ram.freedBytes >= 1024L
+                            ? "Freed " + formatBytesShort(ram.freedBytes) + " RAM (Standalone)"
+                            : "RAM trimmed (" + ram.killedApps + " apps) · Start Shizuku for int. cache";
                 }
-                if (c.length() > 0) {
-                    ShizukuHolder.exec(this, c.toString());
-                }
-                final int finalCount = count;
                 mainHandler.post(() -> {
                     if (ramValueView != null) ramValueView.setText(getFreeRamText());
-                    if (statusNoteView != null) statusNoteView.setText("Cleared " + finalCount + " cache(s) · Protected skipped");
+                    if (statusNoteView != null) statusNoteView.setText(msg);
                 });
             });
         });
@@ -1248,11 +1678,15 @@ public class GameWatcherService extends Service {
             boolean nextDnd = !prefs().getBoolean(KEY_BLOCK_DND, false);
             dndActivatedByBooster = nextDnd;
             prefs().edit().putBoolean(KEY_BLOCK_DND, nextDnd).apply();
-            Executors.newSingleThreadExecutor().execute(() -> {
-                String dndCmd = nextDnd
-                        ? "cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1"
-                        : "cmd notification set_dnd off 2>/dev/null || settings put global zen_mode 0";
-                ShizukuHolder.exec(this, dndCmd);
+            runWorker(() -> {
+                if (ShizukuHolder.hasPermission()) {
+                    String dndCmd = nextDnd
+                            ? "cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1"
+                            : "cmd notification set_dnd off 2>/dev/null || settings put global zen_mode 0";
+                    ShizukuHolder.exec(this, dndCmd);
+                } else {
+                    applyDndStandalone(nextDnd);
+                }
             });
             closeSidebar();
             openSidebar();
@@ -1263,27 +1697,23 @@ public class GameWatcherService extends Service {
             if (statusNoteView != null) {
                 statusNoteView.setText("Closing running background apps...");
             }
-            Executors.newSingleThreadExecutor().execute(() -> {
-                Set<String> thirdParty = fetchThirdPartyPackages();
-                Set<String> runningProcs = fetchRunningProcesses();
+            runWorker(() -> {
+                boolean hasShizuku = ShizukuHolder.hasPermission();
+                Set<String> thirdParty = hasShizuku ? fetchThirdPartyPackages() : fetchNonSystemPackagesNoShizuku();
+                if (thirdParty.isEmpty()) {
+                    thirdParty = fetchNonSystemPackagesNoShizuku();
+                }
                 Set<String> skip = new HashSet<>(readStringArrayPref(KEY_PROTECTED_PACKAGES));
                 skip.add(getPackageName());
                 if (currentActiveGamePkg != null) skip.add(currentActiveGamePkg);
-                StringBuilder c = new StringBuilder();
-                int closed = 0;
-                for (String pkg : thirdParty) {
-                    if (skip.contains(pkg) || !runningProcs.contains(pkg)) continue;
-                    c.append("am force-stop ").append(pkg).append(" 2>/dev/null; ");
-                    closed++;
-                }
-                if (c.length() > 0) {
-                    ShizukuHolder.exec(this, c.toString());
-                }
-                final int finalClosed = closed;
+                RamClearResult ram = clearBackgroundRam(thirdParty, skip, hasShizuku);
+                final String msg = ram.freedBytes >= 1024L
+                        ? "Trimmed " + ram.killedApps + " app(s) · +" + formatBytesShort(ram.freedBytes) + " RAM"
+                        : "Trimmed " + ram.killedApps + " app(s) · Protected kept";
                 mainHandler.post(() -> {
                     if (ramValueView != null) ramValueView.setText(getFreeRamText());
                     if (statusNoteView != null) {
-                        statusNoteView.setText("Closed " + finalClosed + " app(s) · Protected kept");
+                        statusNoteView.setText(msg);
                     }
                 });
             });
@@ -1356,7 +1786,8 @@ public class GameWatcherService extends Service {
     }
 
     private void removeAllOverlays() {
-        capsuleGeneration++;
+        capsuleGeneration.incrementAndGet();
+        cancelCapsuleTasks();
         closeSidebar();
         if (edgeHandleView != null && windowManager != null) {
             try {
@@ -1697,9 +2128,12 @@ public class GameWatcherService extends Service {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
                     "A2 Tune Auto-Watcher",
-                    NotificationManager.IMPORTANCE_LOW
+                    NotificationManager.IMPORTANCE_DEFAULT
             );
-            channel.setDescription("Activates A2 Tune automatically when a library game opens.");
+            channel.setDescription("Keeps A2 Tune active in the background while gaming.");
+            channel.setSound(null, null);
+            channel.enableVibration(false);
+            channel.setShowBadge(false);
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) {
                 nm.createNotificationChannel(channel);
@@ -1720,13 +2154,18 @@ public class GameWatcherService extends Service {
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
-        return builder
-                .setContentTitle("A2 Tune · Shizuku Watcher")
+        builder.setContentTitle("A2 Tune · Shizuku Watcher")
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentIntent(pi)
                 .setOngoing(true)
-                .build();
+                .setCategory(Notification.CATEGORY_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        } else {
+            builder.setPriority(Notification.PRIORITY_HIGH);
+        }
+        return builder.build();
     }
 
     private void updateNotification(String text) {

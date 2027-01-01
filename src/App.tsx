@@ -15,9 +15,11 @@ import {
   closeBackgroundAppsViaShizuku,
   DetectedThirdPartyApp,
   isNativeAndroid,
+  launchNativeApp,
   listThirdPartyAppsViaShizuku,
   runShizukuCommand,
   setDoNotDisturbViaShizuku,
+  setNativeWatcherEnabled,
   syncNativeBoosterConfig,
 } from './utils/shizukuBridge';
 import { buildStopSingleAppCommand } from './utils/scriptBuilder';
@@ -490,8 +492,17 @@ export default function App() {
         void clearNonSystemCacheViaShizuku(target.packageName, protectedPackages);
         void closeBackgroundAppsViaShizuku(target.packageName, protectedPackages);
       }
+      void setNativeWatcherEnabled(true);
+      void launchNativeApp(target.packageName).then((launched) => {
+        if (!launched) {
+          setExitNotice(
+            `Could not open ${target.name}. Please verify ${target.packageName} is installed, or pick your installed game using "Select from Installed Apps".`,
+          );
+        }
+      });
+    } else {
+      setLaunchedGameId(target.id);
     }
-    setLaunchedGameId(target.id);
   };
 
   const handleCloseGame = () => {

@@ -232,6 +232,30 @@ export const MODE_ORDER: BoostModeId[] = ['normal', 'balanced', 'monster'];
 
 export const INITIAL_GAMES: GameEntry[] = [
   {
+    id: 'free-fire-max',
+    name: 'Free Fire MAX',
+    packageName: 'com.dts.freefiremax',
+    genre: 'Battle Royale',
+    recommendedMode: 'monster',
+    selectedMode: 'monster',
+    downscaleFactor: 0.7,
+    targetFps: 60,
+    orientation: 'landscape',
+    notes: '0.70× scale cuts pixel load by 51% on PowerVR GE8320.',
+  },
+  {
+    id: 'free-fire-india',
+    name: 'Free Fire India',
+    packageName: 'com.garena.game.ffi',
+    genre: 'Battle Royale',
+    recommendedMode: 'monster',
+    selectedMode: 'monster',
+    downscaleFactor: 0.7,
+    targetFps: 60,
+    orientation: 'landscape',
+    notes: 'Official Free Fire India edition tuned for Helio G36.',
+  },
+  {
     id: 'free-fire',
     name: 'Free Fire',
     packageName: 'com.dts.freefireth',

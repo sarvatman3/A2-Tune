@@ -40,6 +40,7 @@ interface ShizukuBridgeNativePlugin {
     showClock: boolean;
   }): Promise<{ synced: boolean }>;
   setWatcherEnabled(options: { enabled: boolean }): Promise<{ watcherEnabled: boolean }>;
+  launchApp(options: { packageName: string }): Promise<{ launched: boolean; packageName?: string }>;
 }
 
 const ShizukuBridgeNative = registerPlugin<ShizukuBridgeNativePlugin>('ShizukuBridge');
@@ -162,4 +163,14 @@ export async function setNativeWatcherEnabled(enabled: boolean): Promise<boolean
   if (!isNativeAndroid()) return false;
   const res = await ShizukuBridgeNative.setWatcherEnabled({ enabled });
   return res.watcherEnabled;
+}
+
+export async function launchNativeApp(packageName: string): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await ShizukuBridgeNative.launchApp({ packageName });
+    return Boolean(res.launched);
+  } catch {
+    return false;
+  }
 }

@@ -293,9 +293,103 @@ public class ShizukuBridgePlugin extends Plugin {
 
         ed.apply();
 
+        boolean watcherEnabled = getContext()
+                .getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, true);
+        if (watcherEnabled && !GameWatcherService.isServiceRunning()) {
+            try {
+                Intent serviceIntent = new Intent(getContext(), GameWatcherService.class);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    getContext().startForegroundService(serviceIntent);
+                } else {
+                    getContext().startService(serviceIntent);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
         JSObject res = new JSObject();
         res.put("synced", true);
         call.resolve(res);
+    }
+
+    @PluginMethod
+    public void launchApp(PluginCall call) {
+        String pkg = call.getString("packageName");
+        if (pkg == null || pkg.trim().isEmpty()) {
+            call.reject("Missing packageName");
+            return;
+        }
+        pkg = pkg.trim();
+        if (!SAFE_PKG.matcher(pkg).matches()) {
+            call.reject("Invalid packageName");
+            return;
+        }
+
+        SharedPreferences prefs = getContext()
+                .getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean(GameWatcherService.KEY_WATCHER_ENABLED, true).apply();
+        try {
+            Intent serviceIntent = new Intent(getContext(), GameWatcherService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                getContext().startForegroundService(serviceIntent);
+            } else {
+                getContext().startService(serviceIntent);
+            }
+        } catch (Exception ignored) {
+        }
+
+        try {
+            PackageManager pm = getContext().getPackageManager();
+            Intent launchIntent = pm.getLaunchIntentForPackage(pkg);
+            if (launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(launchIntent);
+                JSObject res = new JSObject();
+                res.put("launched", true);
+                res.put("packageName", pkg);
+                call.resolve(res);
+                return;
+            }
+
+            if (pkg.contains("freefire") || pkg.equals("com.garena.game.ffi")) {
+                String[] altPkgs = new String[]{"com.garena.game.ffi", "com.dts.freefiremax", "com.dts.freefireth"};
+                for (String alt : altPkgs) {
+                    if (!alt.equals(pkg)) {
+                        Intent altIntent = pm.getLaunchIntentForPackage(alt);
+                        if (altIntent != null) {
+                            altIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            getContext().startActivity(altIntent);
+                            JSObject res = new JSObject();
+                            res.put("launched", true);
+                            res.put("packageName", alt);
+                            call.resolve(res);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            if (ShizukuHolder.hasPermission()) {
+                String out = ShizukuHolder.exec(
+                        getContext(),
+                        "monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1 2>/dev/null"
+                );
+                boolean ok = out != null && !out.contains("No activities found") && !out.startsWith("ERROR:");
+                JSObject res = new JSObject();
+                res.put("launched", ok);
+                res.put("packageName", pkg);
+                call.resolve(res);
+                return;
+            }
+
+            JSObject res = new JSObject();
+            res.put("launched", false);
+            res.put("packageName", pkg);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Failed to launch app: " + e.getMessage());
+        }
     }
 
     @PluginMethod

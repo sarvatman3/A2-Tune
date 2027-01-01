@@ -90,8 +90,10 @@ public class GameWatcherService extends Service {
     private static final String KEY_SAVED_ALWAYS_FINISH = "saved_always_finish_activities";
     private static final String KEY_SAVED_MASTER_SYNC = "saved_master_sync";
 
+    public static final String ACTION_RELOAD_CONFIG = "com.a2tune.booster.ACTION_RELOAD_CONFIG";
     private static final String CHANNEL_ID = "a2_tune_watcher_v2";
     private static final int NOTIFICATION_ID = 4201;
+    private static final int WATCHDOG_ALARM_REQ = 4203;
     private static final Pattern PKG_PATTERN = Pattern.compile("([a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)+)/");
     private static final Pattern SAFE_PKG = Pattern.compile("^[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+$");
 
@@ -119,8 +121,8 @@ public class GameWatcherService extends Service {
     private TextView ramValueView;
     private TextView timeValueView;
     private TextView batteryValueView;
-    private TextView cpuTempValueView;
-    private TextView batTempValueView;
+    private TempCircleView cpuTempValueView;
+    private TempCircleView batTempValueView;
     private TextView statusNoteView;
     private CircularDialView cpuDialView;
     private CircularDialView gpuDialView;
@@ -139,6 +141,7 @@ public class GameWatcherService extends Service {
     private Set<String> cachedLibrarySet = new HashSet<>();
     private long lastSidebarCpuTotal = -1L;
     private long lastSidebarCpuIdle = -1L;
+    private long lastConfigFileMod = -1L;
 
     public static boolean isServiceRunning() {
         return running;
@@ -152,22 +155,52 @@ public class GameWatcherService extends Service {
     public void onCreate() {
         super.onCreate();
         running = true;
+        WatcherConfigStore.applyFileToPrefs(this, prefs());
+        lastConfigFileMod = WatcherConfigStore.getConfigLastModified(this);
+        WatcherConfigStore.writeRuntimeState(this, true, currentActiveGamePkg);
+
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         createNotificationChannel();
         startForeground(NOTIFICATION_ID, buildNotification("Standby · Booster ready"));
 
         workerExecutor = Executors.newSingleThreadExecutor();
-        workerExecutor.execute(this::ensureSelfWhitelistedOnce);
+        workerExecutor.execute(() -> {
+            ensureSelfWhitelistedOnce();
+            if (currentActiveGamePkg == null && prefs().getBoolean(KEY_MONSTER_APPLIED, false)) {
+                restoreMonsterActivityAndSyncTweaks(ShizukuHolder.hasPermission());
+            }
+        });
 
+        armWatchdogAlarm(45_000L);
         scheduler = Executors.newSingleThreadScheduledExecutor();
         scheduler.scheduleWithFixedDelay(this::pollForegroundGame, 500, 1000, TimeUnit.MILLISECONDS);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        String prevMode = prefs().getString(KEY_MODE, "balanced");
+        WatcherConfigStore.applyFileToPrefs(this, prefs());
+        lastConfigFileMod = WatcherConfigStore.getConfigLastModified(this);
+        String nextMode = prefs().getString(KEY_MODE, "balanced");
+
+        if (!isWatcherActive()) {
+            cancelWatchdogAlarm();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        WatcherConfigStore.writeRuntimeState(this, true, currentActiveGamePkg);
+        armWatchdogAlarm(45_000L);
         updateNotification(currentActiveGamePkg != null
                 ? "Booster active · " + currentActiveGamePkg
                 : "Standby · Booster ready");
+
+        if (intent != null && ACTION_RELOAD_CONFIG.equals(intent.getAction())
+                && currentActiveGamePkg != null && !prevMode.equals(nextMode)) {
+            final String activePkg = currentActiveGamePkg;
+            runWorker(() -> activateGameMode(activePkg, -1));
+        }
+
         if (workerExecutor != null && !workerExecutor.isShutdown() && !selfWhitelisted) {
             workerExecutor.execute(this::ensureSelfWhitelistedOnce);
         }
@@ -176,26 +209,18 @@ public class GameWatcherService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        if (prefs().getBoolean(KEY_WATCHER_ENABLED, false)) {
-            try {
-                Intent restartIntent = new Intent(getApplicationContext(), WatcherRestartReceiver.class);
-                restartIntent.setAction(WatcherRestartReceiver.ACTION_RESTART_WATCHER);
-                PendingIntent pi = PendingIntent.getBroadcast(
-                        getApplicationContext(),
-                        4202,
-                        restartIntent,
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                                ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT
-                                : PendingIntent.FLAG_ONE_SHOT
-                );
-                AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-                if (am != null) {
-                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 800L, pi);
-                }
-            } catch (Exception ignored) {
-            }
+        if (isWatcherActive()) {
+            armWatchdogAlarm(600L);
         }
         super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            lastUsageForegroundPkg = null;
+        }
     }
 
     @Override
@@ -203,6 +228,7 @@ public class GameWatcherService extends Service {
         running = false;
         final String pkg = currentActiveGamePkg;
         currentActiveGamePkg = null;
+        WatcherConfigStore.writeRuntimeState(this, false, null);
         if (pkg != null || prefs().getBoolean(KEY_MONSTER_APPLIED, false)) {
             ExecutorService cleanup = Executors.newSingleThreadExecutor();
             cleanup.execute(() -> {
@@ -213,6 +239,11 @@ public class GameWatcherService extends Service {
                 }
             });
         }
+        if (isWatcherActive()) {
+            armWatchdogAlarm(1000L);
+        } else {
+            cancelWatchdogAlarm();
+        }
         if (scheduler != null) {
             scheduler.shutdownNow();
         }
@@ -221,6 +252,58 @@ public class GameWatcherService extends Service {
         }
         mainHandler.post(this::removeAllOverlays);
         super.onDestroy();
+    }
+
+    private boolean isWatcherActive() {
+        return WatcherConfigStore.isWatcherEnabledFromFile(
+                this,
+                prefs().getBoolean(KEY_WATCHER_ENABLED, false)
+        );
+    }
+
+    private void armWatchdogAlarm(long delayMs) {
+        try {
+            Intent restartIntent = new Intent(getApplicationContext(), WatcherRestartReceiver.class);
+            restartIntent.setAction(WatcherRestartReceiver.ACTION_RESTART_WATCHER);
+            PendingIntent pi = PendingIntent.getBroadcast(
+                    getApplicationContext(),
+                    WATCHDOG_ALARM_REQ,
+                    restartIntent,
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                            ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+                            : PendingIntent.FLAG_UPDATE_CURRENT
+            );
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                long triggerAt = SystemClock.elapsedRealtime() + Math.max(500L, delayMs);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                } else {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void cancelWatchdogAlarm() {
+        try {
+            Intent restartIntent = new Intent(getApplicationContext(), WatcherRestartReceiver.class);
+            restartIntent.setAction(WatcherRestartReceiver.ACTION_RESTART_WATCHER);
+            PendingIntent pi = PendingIntent.getBroadcast(
+                    getApplicationContext(),
+                    WATCHDOG_ALARM_REQ,
+                    restartIntent,
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                            ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_NO_CREATE
+                            : PendingIntent.FLAG_NO_CREATE
+            );
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am != null && pi != null) {
+                am.cancel(pi);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -278,7 +361,12 @@ public class GameWatcherService extends Service {
     }
 
     private void pollForegroundGame() {
-        if (!prefs().getBoolean(KEY_WATCHER_ENABLED, true)) {
+        long mod = WatcherConfigStore.getConfigLastModified(this);
+        if (mod > 0L && mod != lastConfigFileMod) {
+            WatcherConfigStore.applyFileToPrefs(this, prefs());
+            lastConfigFileMod = mod;
+        }
+        if (!isWatcherActive()) {
             return;
         }
 
@@ -298,6 +386,7 @@ public class GameWatcherService extends Service {
             if (currentActiveGamePkg != null) {
                 final String previousGame = currentActiveGamePkg;
                 currentActiveGamePkg = null;
+                WatcherConfigStore.writeRuntimeState(this, true, null);
                 mainHandler.post(this::removeAllOverlays);
                 updateNotification("Standby · Booster ready");
                 runWorker(() -> deactivateGameMode(previousGame));
@@ -311,6 +400,7 @@ public class GameWatcherService extends Service {
         if (inLibrary && !topPkg.equals(currentActiveGamePkg)) {
             final String previousGame = currentActiveGamePkg;
             currentActiveGamePkg = topPkg;
+            WatcherConfigStore.writeRuntimeState(this, true, topPkg);
             final String launchGamePkg = topPkg;
             final String launchMode = prefs().getString(KEY_MODE, "balanced");
             final boolean launchDnd = prefs().getBoolean(KEY_BLOCK_DND, false);
@@ -345,6 +435,7 @@ public class GameWatcherService extends Service {
         } else if (!inLibrary && currentActiveGamePkg != null) {
             final String previousGame = currentActiveGamePkg;
             currentActiveGamePkg = null;
+            WatcherConfigStore.writeRuntimeState(this, true, null);
             // Remove overlay and reset notification IMMEDIATELY before Shizuku restoration finishes
             mainHandler.post(this::removeAllOverlays);
             updateNotification("Standby · Booster ready");
@@ -840,9 +931,10 @@ public class GameWatcherService extends Service {
                 sh.append("done; ");
             }
 
-            sh.append("pm trim-caches 999999999999999 2>/dev/null; ");
+            sh.append("pm trim-caches 40000000000 2>/dev/null; ");
+            sh.append("pm trim-caches 999999999999 2>/dev/null; ");
             sh.append("pm trim-caches 999G 2>/dev/null; ");
-            sh.append("cmd package trim-caches 999999999999999 2>/dev/null; ");
+            sh.append("cmd package trim-caches 40000000000 2>/dev/null; ");
             sh.append("cmd package trim-caches 999G 2>/dev/null; ");
             sh.append("echo \"A2_CACHE_ONLY=$HAS_CACHE_ONLY\"");
 
@@ -1134,9 +1226,12 @@ public class GameWatcherService extends Service {
                     .putBoolean(KEY_SAVED_MASTER_SYNC, prevSync)
                     .apply();
         }
+        if (hasShizuku && !hasWriteSecureSettings()) {
+            ShizukuHolder.exec(this, "pm grant " + getPackageName() + " android.permission.WRITE_SECURE_SETTINGS 2>/dev/null");
+        }
         applyGlobalSettingStandalone(Settings.Global.ALWAYS_FINISH_ACTIVITIES, 1);
-        if (!hasShizuku && hasWriteSecureSettings()) {
-            // already set via applyGlobalSettingStandalone
+        if (hasShizuku) {
+            ShizukuHolder.exec(this, "settings put global always_finish_activities 1 2>/dev/null");
         }
         try {
             ContentResolver.setMasterSyncAutomatically(false);
@@ -2037,10 +2132,10 @@ public class GameWatcherService extends Service {
                     }
                     int batTempNow = getBatteryTempC();
                     if (batTempValueView != null) {
-                        batTempValueView.setText(batTempNow + "°");
+                        batTempValueView.setValueText(batTempNow + "°");
                     }
                     if (cpuTempValueView != null) {
-                        cpuTempValueView.setText(getCpuTempC(curMode, batTempNow) + "°");
+                        cpuTempValueView.setValueText(getCpuTempC(curMode, batTempNow) + "°");
                     }
                 }
                 Choreographer.getInstance().postFrameCallback(this);
@@ -2061,7 +2156,7 @@ public class GameWatcherService extends Service {
         return box;
     }
 
-    private TextView addTempCircle(
+    private TempCircleView addTempCircle(
             LinearLayout parent,
             String label,
             String value,
@@ -2069,37 +2164,77 @@ public class GameWatcherService extends Service {
             boolean addBottomGap
     ) {
         int size = dp(36);
-        LinearLayout circle = new LinearLayout(this);
-        circle.setOrientation(LinearLayout.VERTICAL);
-        circle.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        int tint = Color.argb(36, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor));
-        int stroke = Color.argb(190, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor));
-        bg.setColor(tint);
-        bg.setStroke(dp(1), stroke);
-        circle.setBackground(bg);
-
-        TextView val = new TextView(this);
-        val.setText(value);
-        val.setTextColor(Color.WHITE);
-        val.setTextSize(9.5f);
-        val.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        val.setIncludeFontPadding(false);
-        circle.addView(val);
-
-        TextView lbl = new TextView(this);
-        lbl.setText(label);
-        lbl.setTextColor(accentColor);
-        lbl.setTextSize(6.5f);
-        lbl.setTypeface(Typeface.DEFAULT_BOLD);
-        lbl.setIncludeFontPadding(false);
-        circle.addView(lbl);
-
+        TempCircleView circle = new TempCircleView(this, label, value, accentColor);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
         if (addBottomGap) lp.bottomMargin = dp(4);
         parent.addView(circle, lp);
-        return val;
+        return circle;
+    }
+
+    private final class TempCircleView extends View {
+        private final String label;
+        private String valueText;
+        private final int accentColor;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint valuePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF oval = new RectF();
+
+        TempCircleView(Context context, String label, String valueText, int accentColor) {
+            super(context);
+            this.label = label;
+            this.valueText = valueText;
+            this.accentColor = accentColor;
+
+            fillPaint.setStyle(Paint.Style.FILL);
+            fillPaint.setColor(Color.argb(36, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)));
+
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(dp(1));
+            strokePaint.setColor(Color.argb(195, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)));
+
+            valuePaint.setColor(Color.WHITE);
+            valuePaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 9.5f, getResources().getDisplayMetrics()));
+            valuePaint.setTypeface(Typeface.MONOSPACE);
+            valuePaint.setFakeBoldText(true);
+            valuePaint.setTextAlign(Paint.Align.CENTER);
+
+            labelPaint.setColor(accentColor);
+            labelPaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 6.2f, getResources().getDisplayMetrics()));
+            labelPaint.setTypeface(Typeface.DEFAULT_BOLD);
+            labelPaint.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void setValueText(String next) {
+            if (next != null && !next.equals(this.valueText)) {
+                this.valueText = next;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            float size = Math.min(w, h) - dp(2);
+            float left = (w - size) / 2f;
+            float top = (h - size) / 2f;
+            oval.set(left, top, left + size, top + size);
+            canvas.drawOval(oval, fillPaint);
+            canvas.drawOval(oval, strokePaint);
+
+            float cx = w / 2f;
+            float cy = h / 2f;
+            Paint.FontMetrics vFm = valuePaint.getFontMetrics();
+            float valBaseline = (cy - dp(3)) - (vFm.ascent + vFm.descent) / 2f;
+            canvas.drawText(valueText, cx, valBaseline, valuePaint);
+
+            Paint.FontMetrics lFm = labelPaint.getFontMetrics();
+            float lblBaseline = (cy + dp(7)) - (lFm.ascent + lFm.descent) / 2f;
+            canvas.drawText(label, cx, lblBaseline, labelPaint);
+        }
     }
 
     private int getBatteryTempC() {

@@ -72,6 +72,7 @@
 
         <service
             android:name=".GameWatcherService"
+            android:process=":watcher"
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="specialUse">
@@ -80,8 +81,22 @@
                 android:value="Detects library game launch and close events on Redmi A2 to activate/deactivate A2 Tune and restrict selected non-system background apps via Shizuku." />
         </service>
 
+        <service
+            android:name=".CacheCleanerAccessibilityService"
+            android:exported="false"
+            android:label="A2 Tune Cache Cleaner"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/cache_cleaner_service" />
+        </service>
+
         <receiver
             android:name=".WatcherRestartReceiver"
+            android:process=":watcher"
             android:enabled="true"
             android:exported="true">
             <intent-filter>

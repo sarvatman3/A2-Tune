@@ -36,7 +36,7 @@ export function buildClearNonSystemCacheCommand(
   prefixAdb: boolean,
 ): string {
   const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages].join(' ');
-  const inner = `SKIP="${skipList}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 999999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`;
+  const inner = `SKIP="${skipList}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 40000000000 2>/dev/null; pm trim-caches 999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 40000000000 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`;
   return prefixAdb ? `adb shell '${inner}'` : inner;
 }
 
@@ -79,7 +79,7 @@ export function buildAutoLifecycleCommands(
     `SKIP="$ACTIVE_PKG ${protectedList}"`,
     `PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac`,
     `for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done`,
-    `pm trim-caches 999999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`,
+    `pm trim-caches 40000000000 2>/dev/null; pm trim-caches 999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 40000000000 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`,
     restrictedList
       ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND ignore; am set-standby-bucket "$app" restricted; fi; done`
       : '# No additional non-system apps marked for game-time background lock',

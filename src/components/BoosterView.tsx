@@ -1,9 +1,17 @@
 import { useState } from 'react';
-import { ArrowRight, Battery, BatteryCharging, Check, Clock, Copy, Play, Trash2 } from 'lucide-react';
+import { ArrowRight, Battery, BatteryCharging, Check, Clock, Copy, ExternalLink, Play, Shield, Trash2 } from 'lucide-react';
 import { BoostModeId, GameEntry, RefreshTarget, TunerSettings } from '../types';
 import { MODE_ORDER, MODE_PROFILES, REDMI_A2_SPECS } from '../data/profiles';
 import { useDeviceTelemetry } from '../utils/useDeviceTelemetry';
-import { clearRamAndCacheNative, isNativeAndroid } from '../utils/shizukuBridge';
+import {
+  clearRamAndCacheNative,
+  getHeavyCacheAppsNative,
+  HeavyCacheApp,
+  isNativeAndroid,
+  openAccessibilitySettingsNative,
+  openAppInfoNative,
+  startAppInfoCacheCleanNative,
+} from '../utils/shizukuBridge';
 import { AllocationRing } from './AllocationRing';
 import { FramePacingCanvas } from './FramePacingCanvas';
 
@@ -60,8 +68,55 @@ export function BoosterView({
 }: BoosterViewProps) {
   const [liveFps, setLiveFps] = useState<number>(settings.refreshTarget);
   const [cleaningNow, setCleaningNow] = useState(false);
+  const [scanningHeavy, setScanningHeavy] = useState(false);
   const [cleanMessage, setCleanMessage] = useState<string | null>(null);
+  const [heavyApps, setHeavyApps] = useState<HeavyCacheApp[]>([]);
+  const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
   const telemetry = useDeviceTelemetry();
+
+  const scanHeavyCaches = async () => {
+    if (!isNativeAndroid()) {
+      setCleanMessage('Preview mode — install APK v1.9 to scan real >20 MB app caches on Redmi A2.');
+      return;
+    }
+    setScanningHeavy(true);
+    try {
+      const scan = await getHeavyCacheAppsNative(20, activeGame?.packageName ?? '', protectedPackages);
+      if (scan) {
+        setHeavyApps(scan.apps);
+        setAccessibilityEnabled(scan.accessibilityEnabled);
+        if (!scan.usageStatsGranted) {
+          setCleanMessage('Grant Usage Access (or connect Shizuku once) to detect >20 MB app caches.');
+        } else if (scan.apps.length === 0) {
+          setCleanMessage('All unprotected non-system app caches are already under 20 MB.');
+        } else {
+          setCleanMessage(
+            `Found ${scan.apps.length} app(s) >= 20 MB cache (${scan.totalCacheMb} MB total).`,
+          );
+        }
+      }
+    } finally {
+      setScanningHeavy(false);
+    }
+  };
+
+  const handleCleanHeavyViaAppInfo = async (pkgs?: string[]) => {
+    if (!isNativeAndroid()) return;
+    const res = await startAppInfoCacheCleanNative({
+      packages: pkgs,
+      minMb: 20,
+      activeGamePackage: activeGame?.packageName ?? '',
+      protectedPackages,
+    });
+    if (res && res.started) {
+      setAccessibilityEnabled(res.accessibilityEnabled);
+      setCleanMessage(
+        res.accessibilityEnabled
+          ? `Auto-clearing ${res.count} app(s) >= 20 MB via App Info Storage -> Clear cache...`
+          : `Opened App Info for ${res.count} app(s) >= 20 MB — tap Storage -> Clear cache (or enable Auto Cache Cleaner below).`,
+      );
+    }
+  };
 
   const handleQuickCleanRamAndCache = async () => {
     setCleaningNow(true);
@@ -72,18 +127,27 @@ export function BoosterView({
           activeGame?.packageName ?? '',
           protectedPackages,
         );
+        const scan = await getHeavyCacheAppsNative(20, activeGame?.packageName ?? '', protectedPackages);
+        if (scan) {
+          setHeavyApps(scan.apps);
+          setAccessibilityEnabled(scan.accessibilityEnabled);
+        }
         if (res) {
           const appsCount = res.trimmedAppsCount ?? res.stoppedCount;
+          const remainingNote =
+            scan && scan.apps.length > 0
+              ? ` · ${scan.apps.length} app(s) still >= 20 MB (${scan.totalCacheMb} MB) below`
+              : '';
           setCleanMessage(
             res.usedShizuku
-              ? `Trimmed ${appsCount} app(s) · ${res.freedCacheMb} MB cache · +${res.freedRamMb} MB RAM (${res.availableRamMb} MB free)`
-              : `Freed ${res.freedRamMb} MB RAM (${res.stoppedCount} apps trimmed) · Start Shizuku to clear other apps' App Info cache`,
+              ? `Trimmed ${appsCount} app(s) · ${res.freedCacheMb} MB cache · +${res.freedRamMb} MB RAM (${res.availableRamMb} MB free)${remainingNote}`
+              : `Freed ${res.freedRamMb} MB RAM (${res.stoppedCount} apps trimmed)${remainingNote || ' · Tap Clean >20 MB below to clear App Info cache'}`,
           );
         } else {
           setCleanMessage('Cleanup finished.');
         }
       } else {
-        setCleanMessage('Preview mode — install APK to trim real Android RAM & cache.');
+        setCleanMessage('Preview mode — install APK v1.9 to trim real Android RAM & >20 MB app caches.');
       }
     } finally {
       setCleaningNow(false);
@@ -333,7 +397,7 @@ export function BoosterView({
 
             <div className="mt-4 border-t border-white/[0.06] pt-4 text-xs text-slate-400 leading-relaxed">
               {mode === 'monster'
-                ? 'Monster Mode uses Game Mode performance, turns ON Don’t keep activities (always_finish_activities=1), and pauses background auto-sync during gameplay—restoring everything automatically on exit.'
+                ? 'Monster Mode boosts CPU/GPU clocks (fixed performance + 0.70× PowerVR GPU downscale + GPU rendering), lifts throttling, closes unprotected background apps, and automatically turns ON Don’t keep activities & pauses auto-sync—restoring everything on mode change or game close.'
                 : mode === 'balanced'
                   ? 'Balanced Mode uses Game Mode standard, keeps Don’t keep activities OFF for normal multitasking, and preserves normal notification rules.'
                   : 'Normal Mode leaves Android Go power scheduling untouched for cool, everyday casual gaming.'}
@@ -402,16 +466,87 @@ export function BoosterView({
                   'Trims cache + frees background RAM (protected & system apps skipped).'
                 )}
               </p>
-              <button
-                type="button"
-                onClick={() => void handleQuickCleanRamAndCache()}
-                disabled={cleaningNow}
-                className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                {cleaningNow ? 'Clearing...' : 'Clear Cache + RAM'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void scanHeavyCaches()}
+                  disabled={scanningHeavy}
+                  className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.07] px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/[0.12] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {scanningHeavy ? 'Scanning...' : 'Scan >20 MB'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleQuickCleanRamAndCache()}
+                  disabled={cleaningNow}
+                  className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {cleaningNow ? 'Clearing...' : 'Clear Cache + RAM'}
+                </button>
+              </div>
             </div>
+
+            {heavyApps.length > 0 && (
+              <div className="mt-4 rounded-xl bg-[#0B0D10] border border-sky-500/30 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-white">
+                      Apps holding &ge; 20 MB cache ({heavyApps.length})
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      Protected &amp; system apps skipped. Clean directly through Android App Info &rarr; Storage &rarr; Clear cache.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCleanHeavyViaAppInfo(heavyApps.map((a) => a.packageName))}
+                    className="min-h-[34px] inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-[#0B0D10] hover:bg-sky-400 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {accessibilityEnabled ? 'Auto-Clean All (>20 MB)' : 'Clean All via App Info'}
+                  </button>
+                </div>
+
+                <div className="divide-y divide-white/[0.06] max-h-48 overflow-y-auto">
+                  {heavyApps.map((app) => (
+                    <div key={app.packageName} className="flex items-center justify-between gap-3 py-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-medium text-slate-100 truncate">{app.name}</p>
+                        <p className="font-mono text-[10.5px] text-slate-500 truncate">{app.packageName}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono font-semibold text-sky-400 tabular-nums">
+                          {app.cacheMb} MB
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void openAppInfoNative(app.packageName)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-white/[0.07] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/[0.14] cursor-pointer"
+                        >
+                          App Info
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {!accessibilityEnabled && (
+                  <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] pt-2.5 text-[11px] text-slate-400">
+                    <span>Want 1-tap automatic Clear Cache like Hibernator?</span>
+                    <button
+                      type="button"
+                      onClick={() => void openAccessibilitySettingsNative()}
+                      className="inline-flex items-center gap-1 font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap cursor-pointer"
+                    >
+                      <Shield className="w-3 h-3" />
+                      Enable Cache Cleaner
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

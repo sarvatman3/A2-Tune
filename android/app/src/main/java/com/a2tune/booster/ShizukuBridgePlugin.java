@@ -3,16 +3,23 @@ package com.a2tune.booster;
 import android.Manifest;
 import android.app.ActivityManager;
 import android.app.AppOpsManager;
+import android.app.usage.StorageStats;
+import android.app.usage.StorageStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.PowerManager;
+import android.os.Process;
 import android.os.StatFs;
+import android.os.storage.StorageManager;
 import android.provider.Settings;
+import android.text.TextUtils;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -143,6 +150,51 @@ public class ShizukuBridgePlugin extends Plugin {
         return false;
     }
 
+    private boolean isCacheAccessibilityEnabled(Context ctx) {
+        try {
+            int enabled = Settings.Secure.getInt(ctx.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0);
+            if (enabled != 1) return false;
+            String settingVal = Settings.Secure.getString(
+                    ctx.getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            );
+            if (settingVal == null || settingVal.isEmpty()) return false;
+            String target = ctx.getPackageName() + "/" + CacheCleanerAccessibilityService.class.getName();
+            String shortTarget = ctx.getPackageName() + "/.CacheCleanerAccessibilityService";
+            TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
+            splitter.setString(settingVal);
+            while (splitter.hasNext()) {
+                String s = splitter.next();
+                if (target.equalsIgnoreCase(s) || shortTarget.equalsIgnoreCase(s)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean isWatcherServiceRunning(Context ctx) {
+        WatcherConfigStore.WatcherRuntimeState state = WatcherConfigStore.readRuntimeState(ctx);
+        if (state.running && (System.currentTimeMillis() - state.updatedAtMs) < 120_000L) {
+            return true;
+        }
+        try {
+            ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                for (ActivityManager.RunningServiceInfo rsi : am.getRunningServices(100)) {
+                    if (rsi.service != null
+                            && GameWatcherService.class.getName().equals(rsi.service.getClassName())) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return GameWatcherService.isServiceRunning();
+    }
+
     @PluginMethod
     public void getStatus(PluginCall call) {
         Context ctx = getContext();
@@ -161,6 +213,12 @@ public class ShizukuBridgePlugin extends Plugin {
             executor.execute(() -> grantPermanentPermissionsInternal(ctx));
         }
 
+        WatcherConfigStore.WatcherRuntimeState rt = WatcherConfigStore.readRuntimeState(ctx);
+        boolean watcherRunningNow = isWatcherServiceRunning(ctx);
+        String activeGamePkg = watcherRunningNow
+                ? (rt.activeGamePkg != null ? rt.activeGamePkg : GameWatcherService.getCurrentActiveGamePkg())
+                : null;
+
         res.put("shizukuAvailable", available);
         res.put("shizukuGranted", granted);
         res.put("overlayGranted", overlayAllowed);
@@ -168,9 +226,11 @@ public class ShizukuBridgePlugin extends Plugin {
         res.put("writeSecureGranted", writeSecureAllowed);
         res.put("standaloneReady", overlayAllowed && usageAllowed);
         res.put("setupCompleted", setupDone || (overlayAllowed && usageAllowed && writeSecureAllowed));
+        res.put("accessibilityEnabled", isCacheAccessibilityEnabled(ctx));
+        res.put("versionName", "1.9");
         res.put("watcherEnabled", prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false));
-        res.put("watcherRunning", GameWatcherService.isServiceRunning());
-        res.put("activeGamePackage", GameWatcherService.getCurrentActiveGamePkg());
+        res.put("watcherRunning", watcherRunningNow);
+        res.put("activeGamePackage", activeGamePkg);
         call.resolve(res);
     }
 
@@ -456,15 +516,16 @@ public class ShizukuBridgePlugin extends Plugin {
                     sh.append("fi; ");
                     sh.append("done; ");
                 }
-                sh.append("pm trim-caches 999999999999999 2>/dev/null; ");
+                sh.append("pm trim-caches 40000000000 2>/dev/null; ");
+                sh.append("pm trim-caches 999999999999 2>/dev/null; ");
                 sh.append("pm trim-caches 999G 2>/dev/null; ");
-                sh.append("cmd package trim-caches 999999999999999 2>/dev/null; ");
+                sh.append("cmd package trim-caches 40000000000 2>/dev/null; ");
                 sh.append("cmd package trim-caches 999G 2>/dev/null");
                 ShizukuHolder.exec(ctx, sh.toString());
             }
 
             try {
-                Thread.sleep(240L);
+                Thread.sleep(280L);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
@@ -481,6 +542,12 @@ public class ShizukuBridgePlugin extends Plugin {
             } catch (Exception ignored) {
             }
 
+            List<HeavyCacheEntry> remainingHeavy = queryHeavyCachesInternal(ctx, targets, 20L * 1024L * 1024L);
+            long remainingHeavyBytes = 0L;
+            for (HeavyCacheEntry h : remainingHeavy) {
+                remainingHeavyBytes += h.cacheBytes;
+            }
+
             JSObject res = new JSObject();
             res.put("usedShizuku", usedShizuku);
             res.put("stoppedCount", stoppedCount);
@@ -488,8 +555,271 @@ public class ShizukuBridgePlugin extends Plugin {
             res.put("freedRamMb", Math.max(0L, (afterRam - beforeRam) / (1024L * 1024L)));
             res.put("freedCacheMb", Math.max(0L, (afterData - beforeData) / (1024L * 1024L)));
             res.put("availableRamMb", afterRam / (1024L * 1024L));
+            res.put("remainingHeavyCount", remainingHeavy.size());
+            res.put("remainingHeavyCacheMb", remainingHeavyBytes / (1024L * 1024L));
             call.resolve(res);
         });
+    }
+
+    private static final class HeavyCacheEntry {
+        final String packageName;
+        final String name;
+        final long cacheBytes;
+
+        HeavyCacheEntry(String packageName, String name, long cacheBytes) {
+            this.packageName = packageName;
+            this.name = name;
+            this.cacheBytes = cacheBytes;
+        }
+    }
+
+    private Set<String> collectThirdPartyPackages(Context ctx, boolean includeShizukuList) {
+        Set<String> thirdParty = new HashSet<>();
+        PackageManager pm = ctx.getPackageManager();
+        if (includeShizukuList && ShizukuHolder.hasPermission()) {
+            String pkgsOut = ShizukuHolder.exec(ctx, "pm list packages -3");
+            if (pkgsOut != null && !pkgsOut.startsWith("ERROR:")) {
+                for (String line : pkgsOut.split("\n")) {
+                    String clean = line.replace("package:", "").trim();
+                    if (SAFE_PKG.matcher(clean).matches()) {
+                        thirdParty.add(clean);
+                    }
+                }
+            }
+        }
+        try {
+            Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+            mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+            for (ResolveInfo ri : pm.queryIntentActivities(mainIntent, 0)) {
+                if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                    String pkg = ri.activityInfo.packageName;
+                    try {
+                        ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                        if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0 && SAFE_PKG.matcher(pkg).matches()) {
+                            thirdParty.add(pkg);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return thirdParty;
+    }
+
+    private List<HeavyCacheEntry> queryHeavyCachesInternal(Context ctx, List<String> packages, long minBytes) {
+        List<HeavyCacheEntry> result = new ArrayList<>();
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !isUsageStatsAllowed(ctx)) {
+            return result;
+        }
+        StorageStatsManager ssm = (StorageStatsManager) ctx.getSystemService(Context.STORAGE_STATS_SERVICE);
+        if (ssm == null) return result;
+        PackageManager pm = ctx.getPackageManager();
+        for (String pkg : packages) {
+            try {
+                StorageStats stats = ssm.queryStatsForPackage(
+                        StorageManager.UUID_DEFAULT,
+                        pkg,
+                        Process.myUserHandle()
+                );
+                long cacheBytes = stats.getCacheBytes();
+                if (cacheBytes >= minBytes) {
+                    String label = pkg;
+                    try {
+                        ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                        CharSequence cs = pm.getApplicationLabel(ai);
+                        if (cs != null && cs.length() > 0) {
+                            label = cs.toString();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    result.add(new HeavyCacheEntry(pkg, label, cacheBytes));
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        result.sort((a, b) -> Long.compare(b.cacheBytes, a.cacheBytes));
+        return result;
+    }
+
+    @PluginMethod
+    public void getHeavyCacheApps(PluginCall call) {
+        int minMb = call.getInt("minMb", 20);
+        String activeGamePkg = call.getString("activeGamePackage", "");
+        JSArray protectedArr = call.getArray("protectedPackages");
+        Set<String> skip = new HashSet<>();
+        skip.add(getContext().getPackageName());
+        if (activeGamePkg != null && SAFE_PKG.matcher(activeGamePkg.trim()).matches()) {
+            skip.add(activeGamePkg.trim());
+        }
+        if (protectedArr != null) {
+            for (int i = 0; i < protectedArr.length(); i++) {
+                String p = protectedArr.optString(i, "").trim();
+                if (SAFE_PKG.matcher(p).matches()) {
+                    skip.add(p);
+                }
+            }
+        }
+
+        executor.execute(() -> {
+            Context ctx = getContext();
+            Set<String> allPkgs = collectThirdPartyPackages(ctx, false);
+            List<String> targets = new ArrayList<>();
+            for (String p : allPkgs) {
+                if (!skip.contains(p)) targets.add(p);
+            }
+            long thresholdBytes = Math.max(1L, minMb) * 1024L * 1024L;
+            List<HeavyCacheEntry> entries = queryHeavyCachesInternal(ctx, targets, thresholdBytes);
+
+            JSArray arr = new JSArray();
+            long totalBytes = 0L;
+            for (HeavyCacheEntry e : entries) {
+                totalBytes += e.cacheBytes;
+                JSObject o = new JSObject();
+                o.put("packageName", e.packageName);
+                o.put("name", e.name);
+                o.put("cacheMb", Math.round(e.cacheBytes / (1024.0 * 1024.0)));
+                o.put("cacheBytes", e.cacheBytes);
+                arr.put(o);
+            }
+
+            JSObject res = new JSObject();
+            res.put("apps", arr);
+            res.put("totalCacheMb", Math.round(totalBytes / (1024.0 * 1024.0)));
+            res.put("usageStatsGranted", isUsageStatsAllowed(ctx));
+            res.put("accessibilityEnabled", isCacheAccessibilityEnabled(ctx));
+            call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void startAppInfoCacheClean(PluginCall call) {
+        JSArray pkgArr = call.getArray("packages");
+        String activeGamePkg = call.getString("activeGamePackage", "");
+        JSArray protectedArr = call.getArray("protectedPackages");
+        int minMb = call.getInt("minMb", 20);
+
+        Set<String> skip = new HashSet<>();
+        skip.add(getContext().getPackageName());
+        if (activeGamePkg != null && SAFE_PKG.matcher(activeGamePkg.trim()).matches()) {
+            skip.add(activeGamePkg.trim());
+        }
+        if (protectedArr != null) {
+            for (int i = 0; i < protectedArr.length(); i++) {
+                String p = protectedArr.optString(i, "").trim();
+                if (SAFE_PKG.matcher(p).matches()) skip.add(p);
+            }
+        }
+
+        executor.execute(() -> {
+            Context ctx = getContext();
+            List<String> queue = new ArrayList<>();
+            if (pkgArr != null && pkgArr.length() > 0) {
+                for (int i = 0; i < pkgArr.length(); i++) {
+                    String p = pkgArr.optString(i, "").trim();
+                    if (SAFE_PKG.matcher(p).matches() && !skip.contains(p)) {
+                        queue.add(p);
+                    }
+                }
+            } else {
+                Set<String> allPkgs = collectThirdPartyPackages(ctx, false);
+                List<String> targets = new ArrayList<>();
+                for (String p : allPkgs) {
+                    if (!skip.contains(p)) targets.add(p);
+                }
+                List<HeavyCacheEntry> heavy = queryHeavyCachesInternal(ctx, targets, Math.max(1L, minMb) * 1024L * 1024L);
+                for (HeavyCacheEntry h : heavy) {
+                    queue.add(h.packageName);
+                }
+            }
+
+            if (queue.isEmpty()) {
+                JSObject res = new JSObject();
+                res.put("started", false);
+                res.put("count", 0);
+                res.put("accessibilityEnabled", isCacheAccessibilityEnabled(ctx));
+                call.resolve(res);
+                return;
+            }
+
+            WatcherConfigStore.writeCacheCleanQueue(
+                    ctx,
+                    queue,
+                    0,
+                    System.currentTimeMillis() + 90_000L,
+                    0
+            );
+            String first = queue.get(0);
+            try {
+                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.fromParts("package", first, null));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_HISTORY);
+                ctx.startActivity(intent);
+            } catch (Exception ignored) {
+            }
+
+            JSObject res = new JSObject();
+            res.put("started", true);
+            res.put("count", queue.size());
+            res.put("firstPackage", first);
+            res.put("accessibilityEnabled", isCacheAccessibilityEnabled(ctx));
+            call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void openAppInfo(PluginCall call) {
+        String pkg = call.getString("packageName", "").trim();
+        if (!SAFE_PKG.matcher(pkg).matches()) {
+            call.reject("Invalid packageName");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.fromParts("package", pkg, null));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject res = new JSObject();
+            res.put("opened", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Could not open App Info: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void openAccessibilitySettings(PluginCall call) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject res = new JSObject();
+            res.put("opened", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Could not open Accessibility Settings: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void requestBatteryWhitelist(PluginCall call) {
+        Context ctx = getContext();
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            boolean ignoring = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || (pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName()));
+            if (!ignoring && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                intent.setData(Uri.parse("package:" + ctx.getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(intent);
+            }
+            JSObject res = new JSObject();
+            res.put("ignoring", ignoring);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Battery optimization screen error: " + e.getMessage());
+        }
     }
 
     private void deleteDirRecursively(java.io.File dir) {
@@ -671,12 +1001,15 @@ public class ShizukuBridgePlugin extends Plugin {
 
         ed.apply();
 
-        boolean watcherEnabled = getContext()
-                .getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, true);
-        if (watcherEnabled && !GameWatcherService.isServiceRunning()) {
+        SharedPreferences allPrefs = getContext()
+                .getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
+        WatcherConfigStore.syncPrefsToFile(getContext(), allPrefs);
+
+        boolean watcherEnabled = allPrefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, true);
+        if (watcherEnabled) {
             try {
                 Intent serviceIntent = new Intent(getContext(), GameWatcherService.class);
+                serviceIntent.setAction(GameWatcherService.ACTION_RELOAD_CONFIG);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     getContext().startForegroundService(serviceIntent);
                 } else {
@@ -707,8 +1040,10 @@ public class ShizukuBridgePlugin extends Plugin {
         SharedPreferences prefs = getContext()
                 .getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
         prefs.edit().putBoolean(GameWatcherService.KEY_WATCHER_ENABLED, true).apply();
+        WatcherConfigStore.syncPrefsToFile(getContext(), prefs);
         try {
             Intent serviceIntent = new Intent(getContext(), GameWatcherService.class);
+            serviceIntent.setAction(GameWatcherService.ACTION_RELOAD_CONFIG);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 getContext().startForegroundService(serviceIntent);
             } else {
@@ -776,9 +1111,11 @@ public class ShizukuBridgePlugin extends Plugin {
         SharedPreferences prefs = getContext()
                 .getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
         prefs.edit().putBoolean(GameWatcherService.KEY_WATCHER_ENABLED, enabled).apply();
+        WatcherConfigStore.syncPrefsToFile(getContext(), prefs);
 
         Intent serviceIntent = new Intent(getContext(), GameWatcherService.class);
         if (enabled) {
+            serviceIntent.setAction(GameWatcherService.ACTION_RELOAD_CONFIG);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 getContext().startForegroundService(serviceIntent);
             } else {

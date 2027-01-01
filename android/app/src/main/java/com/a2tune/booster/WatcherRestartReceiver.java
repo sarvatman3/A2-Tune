@@ -23,7 +23,11 @@ public class WatcherRestartReceiver extends BroadcastReceiver {
 
         SharedPreferences prefs = context.getSharedPreferences(
                 GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
-        if (!prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false)) {
+        boolean enabled = WatcherConfigStore.isWatcherEnabledFromFile(
+                context,
+                prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false)
+        );
+        if (!enabled) {
             return;
         }
 

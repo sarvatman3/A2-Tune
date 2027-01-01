@@ -692,6 +692,10 @@
     max-height: calc(var(--spacing) * 40);
   }
 
+  .max-h-48 {
+    max-height: calc(var(--spacing) * 48);
+  }
+
   .max-h-\[92vh\] {
     max-height: 92vh;
   }
@@ -1041,6 +1045,10 @@
     gap: calc(var(--spacing) * 8);
   }
 
+  .gap-\[2px\] {
+    gap: 2px;
+  }
+
   :where(.space-y-1 > :not(:last-child)) {
     --tw-space-y-reverse: 0;
     margin-block-start: calc(var(--spacing) * var(--tw-space-y-reverse));
@@ -1349,6 +1357,16 @@
 
   .border-sky-500 {
     border-color: var(--color-sky-500);
+  }
+
+  .border-sky-500\/30 {
+    border-color: #00a5ef4d;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .border-sky-500\/30 {
+      border-color: color-mix(in oklab, var(--color-sky-500) 30%, transparent);
+    }
   }
 
   .border-sky-500\/35 {
@@ -1984,6 +2002,10 @@
 
   .pt-2 {
     padding-top: calc(var(--spacing) * 2);
+  }
+
+  .pt-2\.5 {
+    padding-top: calc(var(--spacing) * 2.5);
   }
 
   .pt-3\.5 {

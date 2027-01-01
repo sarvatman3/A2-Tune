@@ -9,6 +9,8 @@ export interface ShizukuStatus {
   writeSecureGranted?: boolean;
   standaloneReady?: boolean;
   setupCompleted?: boolean;
+  accessibilityEnabled?: boolean;
+  versionName?: string;
   watcherEnabled: boolean;
   watcherRunning: boolean;
   activeGamePackage: string | null;
@@ -39,6 +41,22 @@ export interface ClearRamAndCacheResult {
   freedRamMb: number;
   freedCacheMb: number;
   availableRamMb: number;
+  remainingHeavyCount?: number;
+  remainingHeavyCacheMb?: number;
+}
+
+export interface HeavyCacheApp {
+  packageName: string;
+  name: string;
+  cacheMb: number;
+  cacheBytes: number;
+}
+
+export interface HeavyCacheScanResult {
+  apps: HeavyCacheApp[];
+  totalCacheMb: number;
+  usageStatsGranted: boolean;
+  accessibilityEnabled: boolean;
 }
 
 interface ShizukuBridgeNativePlugin {
@@ -56,6 +74,25 @@ interface ShizukuBridgeNativePlugin {
     activeGamePackage: string;
     protectedPackages: string[];
   }): Promise<ClearRamAndCacheResult>;
+  getHeavyCacheApps(options: {
+    minMb?: number;
+    activeGamePackage?: string;
+    protectedPackages?: string[];
+  }): Promise<HeavyCacheScanResult>;
+  startAppInfoCacheClean(options: {
+    packages?: string[];
+    minMb?: number;
+    activeGamePackage?: string;
+    protectedPackages?: string[];
+  }): Promise<{
+    started: boolean;
+    count: number;
+    firstPackage?: string;
+    accessibilityEnabled: boolean;
+  }>;
+  openAppInfo(options: { packageName: string }): Promise<{ opened: boolean }>;
+  openAccessibilitySettings(): Promise<{ opened: boolean }>;
+  requestBatteryWhitelist(): Promise<{ ignoring: boolean }>;
   runCommand(options: { command: string }): Promise<{ output: string; ok: boolean }>;
   listThirdPartyApps(): Promise<{ apps: DetectedThirdPartyApp[] }>;
   syncConfig(options: {
@@ -155,8 +192,74 @@ export async function clearNonSystemCacheViaShizuku(
   const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages]
     .filter((p) => /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(p))
     .join(' ');
-  const cmd = `SKIP="${skipList}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* "/storage/emulated/0/Android/data/$app/cache/"* "/storage/emulated/0/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 999999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`;
+  const cmd = `SKIP="${skipList}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* "/storage/emulated/0/Android/data/$app/cache/"* "/storage/emulated/0/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 40000000000 2>/dev/null; pm trim-caches 999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 40000000000 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`;
   return runShizukuCommand(cmd);
+}
+
+export async function getHeavyCacheAppsNative(
+  minMb: number = 20,
+  activeGamePackage: string = '',
+  protectedPackages: string[] = [],
+): Promise<HeavyCacheScanResult | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await ShizukuBridgeNative.getHeavyCacheApps({
+      minMb,
+      activeGamePackage,
+      protectedPackages,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function startAppInfoCacheCleanNative(options: {
+  packages?: string[];
+  minMb?: number;
+  activeGamePackage?: string;
+  protectedPackages?: string[];
+}): Promise<{
+  started: boolean;
+  count: number;
+  firstPackage?: string;
+  accessibilityEnabled: boolean;
+} | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await ShizukuBridgeNative.startAppInfoCacheClean(options);
+  } catch {
+    return null;
+  }
+}
+
+export async function openAppInfoNative(packageName: string): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await ShizukuBridgeNative.openAppInfo({ packageName });
+    return Boolean(res.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function openAccessibilitySettingsNative(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await ShizukuBridgeNative.openAccessibilitySettings();
+    return Boolean(res.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function requestBatteryWhitelistNative(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await ShizukuBridgeNative.requestBatteryWhitelist();
+    return Boolean(res.ignoring);
+  } catch {
+    return false;
+  }
 }
 
 export async function closeBackgroundAppsViaShizuku(

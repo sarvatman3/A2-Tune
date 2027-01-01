@@ -11539,6 +11539,26 @@ var Download = createLucideIcon("download", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var ExternalLink = createLucideIcon("external-link", [
+	["path", {
+		d: "M15 3h6v6",
+		key: "1q9fwt"
+	}],
+	["path", {
+		d: "M10 14 21 3",
+		key: "gplh6r"
+	}],
+	["path", {
+		d: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+		key: "a6xqqp"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var FileText = createLucideIcon("file-text", [
 	["path", {
 		d: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z",
@@ -11957,8 +11977,8 @@ var MODE_PROFILES = {
 	monster: {
 		id: "monster",
 		label: "Monster",
-		tagline: "90% Boost · Auto-restore on exit",
-		summary: "Runs Game Mode Performance, lifts throttling, turns ON Don’t keep activities (always_finish_activities=1), and pauses background auto-sync while playing—restoring both automatically on exit.",
+		tagline: "90% CPU/GPU Boost · Auto-restore on exit",
+		summary: "Unlocks CPU/GPU performance boost (90% target), lifts power throttling, runs 0.70× PowerVR downscale + GPU rendering, clears background apps, and automatically toggles Don’t keep activities & auto-sync off until mode change or exit.",
 		cpuPercent: 90,
 		gpuPercent: 90,
 		cpuClockEst: "1.8 – 2.2 GHz",
@@ -12163,7 +12183,7 @@ function buildClearNonSystemCacheCommand(activeGamePkg, protectedPackages, prefi
 		activeGamePkg,
 		"com.a2tune.booster",
 		...protectedPackages
-	].join(" ")}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 999999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`;
+	].join(" ")}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 40000000000 2>/dev/null; pm trim-caches 999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 40000000000 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`;
 	return prefixAdb ? `adb shell '${inner}'` : inner;
 }
 function buildCloseRunningBgExceptProtectedCommand(activeGamePkg, protectedPackages, prefixAdb) {
@@ -12204,7 +12224,7 @@ while true; do
 		`SKIP="$ACTIVE_PKG ${protectedList}"`,
 		`PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac`,
 		`for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done`,
-		`pm trim-caches 999999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`,
+		`pm trim-caches 40000000000 2>/dev/null; pm trim-caches 999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 40000000000 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`,
 		restrictedList ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND ignore; am set-standby-bucket "$app" restricted; fi; done` : "# No additional non-system apps marked for game-time background lock"
 	].join("\n    ")}
   elif [ "$IS_GAME" = "0" ] && [ -n "$ACTIVE_PKG" ]; then
@@ -12885,7 +12905,54 @@ async function clearNonSystemCacheViaShizuku(activeGamePkg, protectedPackages) {
 		activeGamePkg,
 		"com.a2tune.booster",
 		...protectedPackages
-	].filter((p) => /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(p)).join(" ")}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* "/storage/emulated/0/Android/data/$app/cache/"* "/storage/emulated/0/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 999999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`);
+	].filter((p) => /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(p)).join(" ")}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* "/storage/emulated/0/Android/data/$app/cache/"* "/storage/emulated/0/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 40000000000 2>/dev/null; pm trim-caches 999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 40000000000 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`);
+}
+async function getHeavyCacheAppsNative(minMb = 20, activeGamePackage = "", protectedPackages = []) {
+	if (!isNativeAndroid()) return null;
+	try {
+		return await ShizukuBridgeNative.getHeavyCacheApps({
+			minMb,
+			activeGamePackage,
+			protectedPackages
+		});
+	} catch {
+		return null;
+	}
+}
+async function startAppInfoCacheCleanNative(options) {
+	if (!isNativeAndroid()) return null;
+	try {
+		return await ShizukuBridgeNative.startAppInfoCacheClean(options);
+	} catch {
+		return null;
+	}
+}
+async function openAppInfoNative(packageName) {
+	if (!isNativeAndroid()) return false;
+	try {
+		const res = await ShizukuBridgeNative.openAppInfo({ packageName });
+		return Boolean(res.opened);
+	} catch {
+		return false;
+	}
+}
+async function openAccessibilitySettingsNative() {
+	if (!isNativeAndroid()) return false;
+	try {
+		const res = await ShizukuBridgeNative.openAccessibilitySettings();
+		return Boolean(res.opened);
+	} catch {
+		return false;
+	}
+}
+async function requestBatteryWhitelistNative() {
+	if (!isNativeAndroid()) return false;
+	try {
+		const res = await ShizukuBridgeNative.requestBatteryWhitelist();
+		return Boolean(res.ignoring);
+	} catch {
+		return false;
+	}
 }
 async function closeBackgroundAppsViaShizuku(activeGamePkg, protectedPackages) {
 	return runShizukuCommand(`SKIP="${[
@@ -13339,19 +13406,60 @@ var REFRESH_OPTIONS = [
 function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onSelectMode, activeGame, games, onSelectGame, settings, onUpdateSettings, onCopyQuickScript, copiedQuick, onOpenCommands, onOpenApps, runningBgCount, restrictedBgCount, protectedBgCount, protectedPackages, onLaunchGame, onOpenAppPicker }) {
 	const [liveFps, setLiveFps] = import_react.useState(settings.refreshTarget);
 	const [cleaningNow, setCleaningNow] = import_react.useState(false);
+	const [scanningHeavy, setScanningHeavy] = import_react.useState(false);
 	const [cleanMessage, setCleanMessage] = import_react.useState(null);
+	const [heavyApps, setHeavyApps] = import_react.useState([]);
+	const [accessibilityEnabled, setAccessibilityEnabled] = import_react.useState(false);
 	const telemetry = useDeviceTelemetry();
+	const scanHeavyCaches = async () => {
+		if (!isNativeAndroid()) {
+			setCleanMessage("Preview mode — install APK v1.9 to scan real >20 MB app caches on Redmi A2.");
+			return;
+		}
+		setScanningHeavy(true);
+		try {
+			const scan = await getHeavyCacheAppsNative(20, activeGame?.packageName ?? "", protectedPackages);
+			if (scan) {
+				setHeavyApps(scan.apps);
+				setAccessibilityEnabled(scan.accessibilityEnabled);
+				if (!scan.usageStatsGranted) setCleanMessage("Grant Usage Access (or connect Shizuku once) to detect >20 MB app caches.");
+				else if (scan.apps.length === 0) setCleanMessage("All unprotected non-system app caches are already under 20 MB.");
+				else setCleanMessage(`Found ${scan.apps.length} app(s) >= 20 MB cache (${scan.totalCacheMb} MB total).`);
+			}
+		} finally {
+			setScanningHeavy(false);
+		}
+	};
+	const handleCleanHeavyViaAppInfo = async (pkgs) => {
+		if (!isNativeAndroid()) return;
+		const res = await startAppInfoCacheCleanNative({
+			packages: pkgs,
+			minMb: 20,
+			activeGamePackage: activeGame?.packageName ?? "",
+			protectedPackages
+		});
+		if (res && res.started) {
+			setAccessibilityEnabled(res.accessibilityEnabled);
+			setCleanMessage(res.accessibilityEnabled ? `Auto-clearing ${res.count} app(s) >= 20 MB via App Info Storage -> Clear cache...` : `Opened App Info for ${res.count} app(s) >= 20 MB — tap Storage -> Clear cache (or enable Auto Cache Cleaner below).`);
+		}
+	};
 	const handleQuickCleanRamAndCache = async () => {
 		setCleaningNow(true);
 		setCleanMessage(null);
 		try {
 			if (isNativeAndroid()) {
 				const res = await clearRamAndCacheNative(activeGame?.packageName ?? "", protectedPackages);
+				const scan = await getHeavyCacheAppsNative(20, activeGame?.packageName ?? "", protectedPackages);
+				if (scan) {
+					setHeavyApps(scan.apps);
+					setAccessibilityEnabled(scan.accessibilityEnabled);
+				}
 				if (res) {
 					const appsCount = res.trimmedAppsCount ?? res.stoppedCount;
-					setCleanMessage(res.usedShizuku ? `Trimmed ${appsCount} app(s) · ${res.freedCacheMb} MB cache · +${res.freedRamMb} MB RAM (${res.availableRamMb} MB free)` : `Freed ${res.freedRamMb} MB RAM (${res.stoppedCount} apps trimmed) · Start Shizuku to clear other apps' App Info cache`);
+					const remainingNote = scan && scan.apps.length > 0 ? ` · ${scan.apps.length} app(s) still >= 20 MB (${scan.totalCacheMb} MB) below` : "";
+					setCleanMessage(res.usedShizuku ? `Trimmed ${appsCount} app(s) · ${res.freedCacheMb} MB cache · +${res.freedRamMb} MB RAM (${res.availableRamMb} MB free)${remainingNote}` : `Freed ${res.freedRamMb} MB RAM (${res.stoppedCount} apps trimmed)${remainingNote || " · Tap Clean >20 MB below to clear App Info cache"}`);
 				} else setCleanMessage("Cleanup finished.");
-			} else setCleanMessage("Preview mode — install APK to trim real Android RAM & cache.");
+			} else setCleanMessage("Preview mode — install APK v1.9 to trim real Android RAM & >20 MB app caches.");
 		} finally {
 			setCleaningNow(false);
 		}
@@ -13580,7 +13688,7 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 							}),
 							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
 								className: "mt-4 border-t border-white/[0.06] pt-4 text-xs text-slate-400 leading-relaxed",
-								children: mode === "monster" ? "Monster Mode uses Game Mode performance, turns ON Don’t keep activities (always_finish_activities=1), and pauses background auto-sync during gameplay—restoring everything automatically on exit." : mode === "balanced" ? "Balanced Mode uses Game Mode standard, keeps Don’t keep activities OFF for normal multitasking, and preserves normal notification rules." : "Normal Mode leaves Android Go power scheduling untouched for cool, everyday casual gaming."
+								children: mode === "monster" ? "Monster Mode boosts CPU/GPU clocks (fixed performance + 0.70× PowerVR GPU downscale + GPU rendering), lifts throttling, closes unprotected background apps, and automatically turns ON Don’t keep activities & pauses auto-sync—restoring everything on mode change or game close." : mode === "balanced" ? "Balanced Mode uses Game Mode standard, keeps Don’t keep activities OFF for normal multitasking, and preserves normal notification rules." : "Normal Mode leaves Android Go power scheduling untouched for cool, everyday casual gaming."
 							})
 						]
 					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -13653,13 +13761,82 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 										className: "text-emerald-300",
 										children: cleanMessage
 									}) : "Trims cache + frees background RAM (protected & system apps skipped)."
-								}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-									type: "button",
-									onClick: () => void handleQuickCleanRamAndCache(),
-									disabled: cleaningNow,
-									className: "min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-									children: [/* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "w-3.5 h-3.5" }), cleaningNow ? "Clearing..." : "Clear Cache + RAM"]
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "flex flex-wrap items-center gap-2 shrink-0",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+										type: "button",
+										onClick: () => void scanHeavyCaches(),
+										disabled: scanningHeavy,
+										className: "min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.07] px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/[0.12] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer",
+										children: scanningHeavy ? "Scanning..." : "Scan >20 MB"
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: () => void handleQuickCleanRamAndCache(),
+										disabled: cleaningNow,
+										className: "min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "w-3.5 h-3.5" }), cleaningNow ? "Clearing..." : "Clear Cache + RAM"]
+									})]
 								})]
+							}),
+							heavyApps.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "mt-4 rounded-xl bg-[#0B0D10] border border-sky-500/30 p-3.5 space-y-3",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex flex-wrap items-center justify-between gap-2",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+											className: "text-xs font-semibold text-white",
+											children: [
+												"Apps holding ≥ 20 MB cache (",
+												heavyApps.length,
+												")"
+											]
+										}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+											className: "text-[11px] text-slate-400",
+											children: "Protected & system apps skipped. Clean directly through Android App Info → Storage → Clear cache."
+										})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: () => void handleCleanHeavyViaAppInfo(heavyApps.map((a) => a.packageName)),
+											className: "min-h-[34px] inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-[#0B0D10] hover:bg-sky-400 transition-colors whitespace-nowrap cursor-pointer",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "w-3.5 h-3.5" }), accessibilityEnabled ? "Auto-Clean All (>20 MB)" : "Clean All via App Info"]
+										})]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "divide-y divide-white/[0.06] max-h-48 overflow-y-auto",
+										children: heavyApps.map((app) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "flex items-center justify-between gap-3 py-2 text-xs",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "min-w-0",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+													className: "font-medium text-slate-100 truncate",
+													children: app.name
+												}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+													className: "font-mono text-[10.5px] text-slate-500 truncate",
+													children: app.packageName
+												})]
+											}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center gap-2 shrink-0",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+													className: "font-mono font-semibold text-sky-400 tabular-nums",
+													children: [app.cacheMb, " MB"]
+												}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+													type: "button",
+													onClick: () => void openAppInfoNative(app.packageName),
+													className: "inline-flex items-center gap-1 rounded-lg bg-white/[0.07] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/[0.14] cursor-pointer",
+													children: ["App Info", /* @__PURE__ */ import_jsx_runtime.jsx(ExternalLink, { className: "w-3 h-3" })]
+												})]
+											})]
+										}, app.packageName))
+									}),
+									!accessibilityEnabled && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex items-center justify-between gap-3 border-t border-white/[0.06] pt-2.5 text-[11px] text-slate-400",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Want 1-tap automatic Clear Cache like Hibernator?" }), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: () => void openAccessibilitySettingsNative(),
+											className: "inline-flex items-center gap-1 font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap cursor-pointer",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(Shield, { className: "w-3 h-3" }), "Enable Cache Cleaner"]
+										})]
+									})
+								]
 							})
 						]
 					})]
@@ -34390,7 +34567,7 @@ function(t) {
 	}, t.allowFsRead = void 0, t.loadImageFile = t.loadFile;
 }(E.API), function(e) {
 	function r() {
-		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-C9sB3C4s.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
+		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-DNE-21Tx.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
 			return Promise.reject(/* @__PURE__ */ new Error("Could not load html2canvas: " + t));
 		}).then(function(t) {
 			return t.default ? t.default : t;
@@ -35562,7 +35739,7 @@ function(t) {
 		ignoreAnimation: !0,
 		ignoreDimensions: !0
 	}, d = this;
-	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-DqZvfDkp.js"), [])).catch(function(t) {
+	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-DdIo8ySS.js"), [])).catch(function(t) {
 		return Promise.reject(/* @__PURE__ */ new Error("Could not load canvg: " + t));
 	}).then(function(t) {
 		return t.default ? t.default : t;
@@ -39120,15 +39297,15 @@ function CommandsView({ mode, activeGame, games, restrictedPackages, protectedPa
 					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
 						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 							className: "flex items-center gap-2 text-xs font-semibold text-emerald-400",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Shield, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Shizuku Connection & Android APK" })]
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Shield, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Shizuku Connection & Android APK v1.9" })]
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
 							className: "mt-1 text-base font-semibold text-white",
-							children: nativeAndroid ? "On-Device Shizuku Bridge" : "Get the APK on Your Phone (No PC Needed)"
+							children: nativeAndroid ? "On-Device Shizuku Bridge (v1.9)" : "Get the v1.9 APK on Your Phone (No PC Needed)"
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 							className: "mt-1 text-xs text-slate-400 leading-relaxed",
-							children: nativeAndroid ? "Grant permissions once with Shizuku so auto-detection, overlay, RAM clearing, DND, and GPU toggles keep working even when Shizuku is turned OFF. Keep Shizuku running only when you also want internal cache trimming (pm trim-caches), force-stop, or Android Game Mode." : "The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK workflow are already built into this project so you can compile the APK in the cloud directly from your phone."
+							children: nativeAndroid ? "Connect Shizuku once to grant overlay, Usage Stats, WRITE_SECURE_SETTINGS (for Monster Mode Don’t keep activities), and battery whitelist permanently. After setup, the lightweight watcher runs even with Shizuku turned OFF, and optional Accessibility clears >20 MB App Info caches automatically." : "The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK v1.9 workflow are already built into this project so you can compile the APK in the cloud directly from your phone."
 						})
 					] }), nativeAndroid && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 						type: "button",
@@ -39167,10 +39344,10 @@ function CommandsView({ mode, activeGame, games, restrictedPackages, protectedPa
 									className: "rounded-xl bg-[#0B0D10] border border-white/[0.06] p-3.5",
 									children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 										className: "text-slate-400",
-										children: "Auto-Watcher Service"
-									}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										children: "Watcher & Cache Cleaner"
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
 										className: "mt-1 font-semibold text-white",
-										children: shizukuStatus?.watcherRunning ? shizukuStatus.activeGamePackage ? `Active (${shizukuStatus.activeGamePackage})` : "Standby · Watching games" : "Off"
+										children: [shizukuStatus?.watcherRunning ? shizukuStatus.activeGamePackage ? `Active (${shizukuStatus.activeGamePackage})` : "Standby · Watching games" : "Off", shizukuStatus?.accessibilityEnabled ? " · Auto-Cache ON" : ""]
 									})]
 								})
 							]
@@ -39195,6 +39372,22 @@ function CommandsView({ mode, activeGame, games, restrictedPackages, protectedPa
 									onClick: handleToggleWatcher,
 									className: "min-h-[38px] rounded-xl bg-white/[0.08] px-4 text-xs font-medium text-white hover:bg-white/[0.14] cursor-pointer",
 									children: shizukuStatus?.watcherEnabled ? "Stop Auto-Watcher" : "Start Auto-Watcher"
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+									type: "button",
+									onClick: () => void openAccessibilitySettingsNative(),
+									className: "min-h-[38px] rounded-xl bg-white/[0.06] border border-white/[0.1] px-3.5 text-xs font-medium text-slate-200 hover:bg-white/[0.12] cursor-pointer",
+									children: shizukuStatus?.accessibilityEnabled ? "Auto-Cache Accessibility (ON)" : "Enable Auto-Cache Cleaner"
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+									type: "button",
+									onClick: () => {
+										requestBatteryWhitelistNative().then((ignoring) => {
+											setShizukuFeedback(ignoring ? "Battery optimization is already disabled so Android will keep the booster running." : "Allow Unrestricted battery in the dialog so Android 13 Go does not close the booster.");
+										});
+									},
+									className: "min-h-[38px] rounded-xl bg-white/[0.06] border border-white/[0.1] px-3.5 text-xs font-medium text-slate-200 hover:bg-white/[0.12] cursor-pointer",
+									children: "Battery Guard"
 								})
 							]
 						}),
@@ -39989,7 +40182,7 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 						showAnyTemp && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 							className: "flex flex-col items-center justify-center gap-1.5 shrink-0",
 							children: [showCpuTemp && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "flex h-[38px] w-[38px] flex-col items-center justify-center rounded-full border leading-none",
+								className: "flex h-[38px] w-[38px] flex-col items-center justify-center gap-[2px] rounded-full border text-center leading-none",
 								style: {
 									borderColor: `${cpuDialColor}AA`,
 									backgroundColor: `${cpuDialColor}18`,
@@ -39997,15 +40190,15 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 								},
 								"aria-label": `CPU temperature ${cpuTempC} degrees Celsius`,
 								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-									className: "font-mono text-[10.5px] font-bold tabular-nums text-white",
+									className: "block font-mono text-[10px] font-bold tabular-nums text-white leading-none",
 									children: [cpuTempC, "°"]
 								}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-									className: "mt-0.5 text-[6.5px] font-semibold uppercase tracking-wider",
+									className: "block text-[6.5px] font-semibold uppercase tracking-wider leading-none",
 									style: { color: cpuDialColor },
 									children: "CPU"
 								})]
 							}), showBatteryTemp && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "flex h-[38px] w-[38px] flex-col items-center justify-center rounded-full border leading-none",
+								className: "flex h-[38px] w-[38px] flex-col items-center justify-center gap-[2px] rounded-full border text-center leading-none",
 								style: {
 									borderColor: `${batTempColor}AA`,
 									backgroundColor: `${batTempColor}18`,
@@ -40013,10 +40206,10 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 								},
 								"aria-label": `Battery temperature ${batteryTempC} degrees Celsius`,
 								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-									className: "font-mono text-[10.5px] font-bold tabular-nums text-white",
+									className: "block font-mono text-[10px] font-bold tabular-nums text-white leading-none",
 									children: [batteryTempC, "°"]
 								}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-									className: "mt-0.5 text-[6.5px] font-semibold uppercase tracking-wider",
+									className: "block text-[6.5px] font-semibold uppercase tracking-wider leading-none",
 									style: { color: batTempColor },
 									children: "BAT"
 								})]
@@ -41278,7 +41471,7 @@ function App() {
 				className: "hidden md:block border-t border-white/[0.06] py-6",
 				children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 text-xs text-slate-500",
-					children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "A2 Tune · Built for Redmi A2 (2 GB RAM · Helio G36 · 60 Hz LCD)" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Optional DND notification toggle · No call blockers or floating app drawers" })]
+					children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "A2 Tune v1.9 · Built for Redmi A2 (2 GB RAM · Helio G36 · 60 Hz LCD)" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Optional DND notification toggle · No call blockers or floating app drawers" })]
 				})
 			}),
 			/* @__PURE__ */ import_jsx_runtime.jsx("nav", {

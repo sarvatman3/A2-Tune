@@ -4,4 +4,5 @@
     <string name="title_activity_main">A2 Tune</string>
     <string name="package_name">com.a2tune.booster</string>
     <string name="custom_url_scheme">com.a2tune.booster</string>
+    <string name="cache_cleaner_service_description">Automates tapping Storage &amp; cache and Clear cache inside Android App Info only when you trigger a &gt;20 MB cache cleanup in A2 Tune.</string>
 </resources>

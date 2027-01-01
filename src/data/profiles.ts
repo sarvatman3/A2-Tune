@@ -86,9 +86,9 @@ export const MODE_PROFILES: Record<BoostModeId, ModeProfile> = {
   monster: {
     id: 'monster',
     label: 'Monster',
-    tagline: '90% Boost · Auto-restore on exit',
+    tagline: '90% CPU/GPU Boost · Auto-restore on exit',
     summary:
-      'Runs Game Mode Performance, lifts throttling, turns ON Don’t keep activities (always_finish_activities=1), and pauses background auto-sync while playing—restoring both automatically on exit.',
+      'Unlocks CPU/GPU performance boost (90% target), lifts power throttling, runs 0.70× PowerVR downscale + GPU rendering, clears background apps, and automatically toggles Don’t keep activities & auto-sync off until mode change or exit.',
     cpuPercent: 90,
     gpuPercent: 90,
     cpuClockEst: '1.8 – 2.2 GHz',

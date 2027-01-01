@@ -749,7 +749,7 @@ export function VivoGameOverlay({
             <div className="flex flex-col items-center justify-center gap-1.5 shrink-0">
               {showCpuTemp && (
                 <div
-                  className="flex h-[38px] w-[38px] flex-col items-center justify-center rounded-full border leading-none"
+                  className="flex h-[38px] w-[38px] flex-col items-center justify-center gap-[2px] rounded-full border text-center leading-none"
                   style={{
                     borderColor: `${cpuDialColor}AA`,
                     backgroundColor: `${cpuDialColor}18`,
@@ -757,11 +757,11 @@ export function VivoGameOverlay({
                   }}
                   aria-label={`CPU temperature ${cpuTempC} degrees Celsius`}
                 >
-                  <span className="font-mono text-[10.5px] font-bold tabular-nums text-white">
+                  <span className="block font-mono text-[10px] font-bold tabular-nums text-white leading-none">
                     {cpuTempC}°
                   </span>
                   <span
-                    className="mt-0.5 text-[6.5px] font-semibold uppercase tracking-wider"
+                    className="block text-[6.5px] font-semibold uppercase tracking-wider leading-none"
                     style={{ color: cpuDialColor }}
                   >
                     CPU
@@ -770,7 +770,7 @@ export function VivoGameOverlay({
               )}
               {showBatteryTemp && (
                 <div
-                  className="flex h-[38px] w-[38px] flex-col items-center justify-center rounded-full border leading-none"
+                  className="flex h-[38px] w-[38px] flex-col items-center justify-center gap-[2px] rounded-full border text-center leading-none"
                   style={{
                     borderColor: `${batTempColor}AA`,
                     backgroundColor: `${batTempColor}18`,
@@ -778,11 +778,11 @@ export function VivoGameOverlay({
                   }}
                   aria-label={`Battery temperature ${batteryTempC} degrees Celsius`}
                 >
-                  <span className="font-mono text-[10.5px] font-bold tabular-nums text-white">
+                  <span className="block font-mono text-[10px] font-bold tabular-nums text-white leading-none">
                     {batteryTempC}°
                   </span>
                   <span
-                    className="mt-0.5 text-[6.5px] font-semibold uppercase tracking-wider"
+                    className="block text-[6.5px] font-semibold uppercase tracking-wider leading-none"
                     style={{ color: batTempColor }}
                   >
                     BAT

@@ -13,6 +13,8 @@ import {
   getShizukuStatus,
   grantOverlayViaShizuku,
   isNativeAndroid,
+  openAccessibilitySettingsNative,
+  requestBatteryWhitelistNative,
   requestShizukuPermission,
   runShizukuCommand,
   setNativeWatcherEnabled,
@@ -349,17 +351,17 @@ export function CommandsView({
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
               <Shield className="w-4 h-4" />
-              <span>Shizuku Connection & Android APK</span>
+              <span>Shizuku Connection &amp; Android APK v1.9</span>
             </div>
             <h2 className="mt-1 text-base font-semibold text-white">
               {nativeAndroid
-                ? 'On-Device Shizuku Bridge'
-                : 'Get the APK on Your Phone (No PC Needed)'}
+                ? 'On-Device Shizuku Bridge (v1.9)'
+                : 'Get the v1.9 APK on Your Phone (No PC Needed)'}
             </h2>
             <p className="mt-1 text-xs text-slate-400 leading-relaxed">
               {nativeAndroid
-                ? 'Grant permissions once with Shizuku so auto-detection, overlay, RAM clearing, DND, and GPU toggles keep working even when Shizuku is turned OFF. Keep Shizuku running only when you also want internal cache trimming (pm trim-caches), force-stop, or Android Game Mode.'
-                : 'The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK workflow are already built into this project so you can compile the APK in the cloud directly from your phone.'}
+                ? 'Connect Shizuku once to grant overlay, Usage Stats, WRITE_SECURE_SETTINGS (for Monster Mode Don’t keep activities), and battery whitelist permanently. After setup, the lightweight watcher runs even with Shizuku turned OFF, and optional Accessibility clears >20 MB App Info caches automatically.'
+                : 'The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK v1.9 workflow are already built into this project so you can compile the APK in the cloud directly from your phone.'}
             </p>
           </div>
           {nativeAndroid && (
@@ -407,13 +409,14 @@ export function CommandsView({
                 </p>
               </div>
               <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-3.5">
-                <p className="text-slate-400">Auto-Watcher Service</p>
+                <p className="text-slate-400">Watcher &amp; Cache Cleaner</p>
                 <p className="mt-1 font-semibold text-white">
                   {shizukuStatus?.watcherRunning
                     ? shizukuStatus.activeGamePackage
                       ? `Active (${shizukuStatus.activeGamePackage})`
                       : 'Standby · Watching games'
                     : 'Off'}
+                  {shizukuStatus?.accessibilityEnabled ? ' · Auto-Cache ON' : ''}
                 </p>
               </div>
             </div>
@@ -439,6 +442,28 @@ export function CommandsView({
                 className="min-h-[38px] rounded-xl bg-white/[0.08] px-4 text-xs font-medium text-white hover:bg-white/[0.14] cursor-pointer"
               >
                 {shizukuStatus?.watcherEnabled ? 'Stop Auto-Watcher' : 'Start Auto-Watcher'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void openAccessibilitySettingsNative()}
+                className="min-h-[38px] rounded-xl bg-white/[0.06] border border-white/[0.1] px-3.5 text-xs font-medium text-slate-200 hover:bg-white/[0.12] cursor-pointer"
+              >
+                {shizukuStatus?.accessibilityEnabled ? 'Auto-Cache Accessibility (ON)' : 'Enable Auto-Cache Cleaner'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void requestBatteryWhitelistNative().then((ignoring) => {
+                    setShizukuFeedback(
+                      ignoring
+                        ? 'Battery optimization is already disabled so Android will keep the booster running.'
+                        : 'Allow Unrestricted battery in the dialog so Android 13 Go does not close the booster.',
+                    );
+                  });
+                }}
+                className="min-h-[38px] rounded-xl bg-white/[0.06] border border-white/[0.1] px-3.5 text-xs font-medium text-slate-200 hover:bg-white/[0.12] cursor-pointer"
+              >
+                Battery Guard
               </button>
             </div>
 

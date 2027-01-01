@@ -34567,7 +34567,7 @@ function(t) {
 	}, t.allowFsRead = void 0, t.loadImageFile = t.loadFile;
 }(E.API), function(e) {
 	function r() {
-		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-DNE-21Tx.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
+		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-D-vWF0M2.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
 			return Promise.reject(/* @__PURE__ */ new Error("Could not load html2canvas: " + t));
 		}).then(function(t) {
 			return t.default ? t.default : t;
@@ -35739,7 +35739,7 @@ function(t) {
 		ignoreAnimation: !0,
 		ignoreDimensions: !0
 	}, d = this;
-	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-DdIo8ySS.js"), [])).catch(function(t) {
+	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-D7RP2GNk.js"), [])).catch(function(t) {
 		return Promise.reject(/* @__PURE__ */ new Error("Could not load canvg: " + t));
 	}).then(function(t) {
 		return t.default ? t.default : t;
@@ -39297,15 +39297,15 @@ function CommandsView({ mode, activeGame, games, restrictedPackages, protectedPa
 					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
 						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 							className: "flex items-center gap-2 text-xs font-semibold text-emerald-400",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Shield, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Shizuku Connection & Android APK v1.9" })]
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Shield, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Shizuku Connection & Android APK v2.0" })]
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
 							className: "mt-1 text-base font-semibold text-white",
-							children: nativeAndroid ? "On-Device Shizuku Bridge (v1.9)" : "Get the v1.9 APK on Your Phone (No PC Needed)"
+							children: nativeAndroid ? "On-Device Shizuku Bridge (v2.0)" : "Get the v2.0 APK on Your Phone (No PC Needed)"
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 							className: "mt-1 text-xs text-slate-400 leading-relaxed",
-							children: nativeAndroid ? "Connect Shizuku once to grant overlay, Usage Stats, WRITE_SECURE_SETTINGS (for Monster Mode Don’t keep activities), and battery whitelist permanently. After setup, the lightweight watcher runs even with Shizuku turned OFF, and optional Accessibility clears >20 MB App Info caches automatically." : "The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK v1.9 workflow are already built into this project so you can compile the APK in the cloud directly from your phone."
+							children: nativeAndroid ? "Connect Shizuku once to grant overlay, Usage Stats, WRITE_SECURE_SETTINGS (for Monster Mode Don’t keep activities), and battery whitelist permanently. After setup, the lightweight watcher runs even with Shizuku turned OFF, automatic Focus Mode activates on game start, and optional Accessibility clears >20 MB App Info caches automatically." : "The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK v2.0 workflow are already built into this project so you can compile the APK in the cloud directly from your phone."
 						})
 					] }), nativeAndroid && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 						type: "button",
@@ -41471,7 +41471,7 @@ function App() {
 				className: "hidden md:block border-t border-white/[0.06] py-6",
 				children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 text-xs text-slate-500",
-					children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "A2 Tune v1.9 · Built for Redmi A2 (2 GB RAM · Helio G36 · 60 Hz LCD)" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Optional DND notification toggle · No call blockers or floating app drawers" })]
+					children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "A2 Tune v2.0 · Built for Redmi A2 (2 GB RAM · Helio G36 · 60 Hz LCD)" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Optional DND notification toggle · No call blockers or floating app drawers" })]
 				})
 			}),
 			/* @__PURE__ */ import_jsx_runtime.jsx("nav", {

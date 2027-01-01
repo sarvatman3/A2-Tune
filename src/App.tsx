@@ -815,7 +815,7 @@ export default function App() {
       {/* Quiet Footer */}
       <footer className="hidden md:block border-t border-white/[0.06] py-6">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 text-xs text-slate-500">
-          <span>A2 Tune v1.9 · Built for Redmi A2 (2 GB RAM · Helio G36 · 60 Hz LCD)</span>
+          <span>A2 Tune v2.0 · Built for Redmi A2 (2 GB RAM · Helio G36 · 60 Hz LCD)</span>
           <span>Optional DND notification toggle · No call blockers or floating app drawers</span>
         </div>
       </footer>

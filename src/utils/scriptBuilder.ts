@@ -30,16 +30,38 @@ export function buildRestoreNonSystemCommand(prefixAdb: boolean): string {
   return prefixAdb ? `adb shell '${inner}'` : inner;
 }
 
+export function buildClearNonSystemCacheCommand(
+  activeGamePkg: string,
+  protectedPackages: string[],
+  prefixAdb: boolean,
+): string {
+  const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages].join(' ');
+  const inner = `SKIP="${skipList}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`;
+  return prefixAdb ? `adb shell '${inner}'` : inner;
+}
+
+export function buildCloseRunningBgExceptProtectedCommand(
+  activeGamePkg: string,
+  protectedPackages: string[],
+  prefixAdb: boolean,
+): string {
+  const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages].join(' ');
+  const inner = `SKIP="${skipList}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; done`;
+  return prefixAdb ? `adb shell '${inner}'` : inner;
+}
+
 export function buildAutoLifecycleCommands(
   mode: BoostModeId,
   games: GameEntry[],
   settings: TunerSettings,
   restrictedPackages: string[],
   prefixAdb: boolean,
+  protectedPackages: string[] = [],
 ): CommandItem[] {
   const profile = MODE_PROFILES[mode];
   const libraryPackages = games.map((g) => g.packageName).join(' ');
-  const restrictedList = restrictedPackages.join(' ');
+  const restrictedList = restrictedPackages.filter((p) => !protectedPackages.includes(p)).join(' ');
+  const protectedList = ['com.a2tune.booster', ...protectedPackages].join(' ');
   const scale = settings.downscaleFactor.toFixed(2);
   const fps = settings.refreshTarget;
 
@@ -50,9 +72,14 @@ export function buildAutoLifecycleCommands(
     settings.blockNotificationsDnd
       ? `cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1`
       : '# Do Not Disturb notification blocking is OFF',
+    `# Stage 2: Clear non-system apps cache (skipping active game, system apps & protected list)`,
+    `SKIP="$ACTIVE_PKG ${protectedList}"`,
+    `for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`,
+    `# Stage 3: Close running non-system background apps (skipping active game, system apps & protected list)`,
+    `for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; done`,
     restrictedList
-      ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND ignore; am set-standby-bucket "$app" restricted; am force-stop "$app"; fi; done`
-      : '# No non-system apps selected for game-time restriction',
+      ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND ignore; am set-standby-bucket "$app" restricted; fi; done`
+      : '# No additional non-system apps marked for game-time background lock',
   ].join('\n    ');
 
   const deactivateSnippet = [
@@ -78,7 +105,7 @@ while true; do
 
   if [ "$IS_GAME" = "1" ] && [ "$ACTIVE_PKG" != "$TOP_PKG" ]; then
     ACTIVE_PKG="$TOP_PKG"
-    echo "[A2 Tune] Boost activated for $ACTIVE_PKG"
+    echo "[A2 Tune] Activated for $ACTIVE_PKG -> Clearing cache -> Closing background apps"
     ${activateSnippet}
   elif [ "$IS_GAME" = "0" ] && [ -n "$ACTIVE_PKG" ]; then
     echo "[A2 Tune] $ACTIVE_PKG closed — booster inactive, restoring apps"
@@ -91,8 +118,8 @@ done`;
   return [
     {
       id: 'auto-watcher',
-      title: 'Auto-activate on library game open & restore on close',
-      purpose: `Watches for any of your ${games.length} library games opening. Activates ${profile.label} mode + restricts ${restrictedPackages.length} selected non-system app(s) while open, then deactivates the booster and returns those apps to normal when the game closes.`,
+      title: 'Auto-activate, clear cache, close BG apps & restore on close',
+      purpose: `Watches for your ${games.length} library games. On open: activates ${profile.label} mode, clears cache of non-system apps, and closes running background apps (skipping system apps & ${protectedPackages.length} protected app(s)). On close: deactivates and restores restricted apps.`,
       command: prefixAdb ? `adb shell '${watcherBody}'` : watcherBody,
       safeToRevert: true,
     },
@@ -105,12 +132,14 @@ export function buildApplyCommands(
   settings: TunerSettings,
   prefixAdb: boolean,
   restrictedPackages: string[] = [],
+  protectedPackages: string[] = [],
 ): CommandItem[] {
   const profile = MODE_PROFILES[mode];
   const pkg = game?.packageName.trim() || 'com.dts.freefireth';
   const prefix = prefixAdb ? 'adb shell ' : '';
   const scale = settings.downscaleFactor.toFixed(2);
   const fps = settings.refreshTarget;
+  const effectiveRestricted = restrictedPackages.filter((p) => !protectedPackages.includes(p));
 
   const items: CommandItem[] = [
     {
@@ -138,13 +167,30 @@ export function buildApplyCommands(
     },
   ];
 
-  if (restrictedPackages.length > 0) {
+  items.push(
+    {
+      id: 'clear-non-system-cache',
+      title: 'Clear non-system apps cache memory',
+      purpose: `Clears cache folders of non-system apps only (keeps logins intact, skips system apps and ${protectedPackages.length} protected app(s)).`,
+      command: buildClearNonSystemCacheCommand(pkg, protectedPackages, prefixAdb),
+      safeToRevert: true,
+    },
+    {
+      id: 'close-bg-apps',
+      title: 'Close running background non-system apps',
+      purpose: `Force-stops running background apps left open (such as Instagram) while skipping system apps, ${pkg}, and ${protectedPackages.length} protected app(s).`,
+      command: buildCloseRunningBgExceptProtectedCommand(pkg, protectedPackages, prefixAdb),
+      safeToRevert: true,
+    },
+  );
+
+  if (effectiveRestricted.length > 0) {
     items.push({
       id: 'restrict-selected',
-      title: `Restrict ${restrictedPackages.length} selected non-system app(s) while gaming`,
+      title: `Restrict ${effectiveRestricted.length} selected non-system app(s) while gaming`,
       purpose:
-        'Forcibly blocks ONLY the specific third-party apps you marked in BG Apps from running in the background while the game is open (system apps untouched).',
-      command: buildRestrictDuringGameCommand(restrictedPackages, prefixAdb),
+        'Forcibly blocks ONLY the specific third-party apps you marked in BG Apps from running in the background while the game is open (system apps and protected apps untouched).',
+      command: buildRestrictDuringGameCommand(effectiveRestricted, prefixAdb),
       safeToRevert: true,
     });
   }
@@ -267,8 +313,8 @@ export function formatShellScript(
     '# Target: Redmi A2 (2GB RAM · Helio G36 · PowerVR GE8320 · 60Hz LCD)',
     '# Safety: System apps are never touched.',
     prefixAdb
-      ? '# Run from a computer with USB Debugging enabled.'
-      : '# Run directly on-device using Shizuku / Termux (no PC required).',
+      ? '# Run via adb shell (on-device wireless debugging / aShell / Shizuku).'
+      : '# Run directly on-device using Shizuku / Termux.',
     '',
   ];
 

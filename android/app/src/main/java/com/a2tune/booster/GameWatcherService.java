@@ -11,8 +11,13 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.BatteryManager;
@@ -28,6 +33,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -51,12 +57,19 @@ public class GameWatcherService extends Service {
     public static final String KEY_WATCHER_ENABLED = "watcher_enabled";
     public static final String KEY_LIBRARY_PACKAGES = "library_packages";
     public static final String KEY_RESTRICTED_PACKAGES = "restricted_packages";
+    public static final String KEY_PROTECTED_PACKAGES = "protected_packages";
     public static final String KEY_MODE = "mode";
     public static final String KEY_DOWNSCALE = "downscale";
     public static final String KEY_REFRESH_TARGET = "refresh_target";
     public static final String KEY_FORCE_GPU = "force_gpu";
     public static final String KEY_DISABLE_HW_OVERLAYS = "disable_hw_overlays";
     public static final String KEY_BLOCK_DND = "block_notifications_dnd";
+    public static final String KEY_SHOW_FPS = "show_fps";
+    public static final String KEY_SHOW_RAM = "show_ram";
+    public static final String KEY_SHOW_CPU_TEMP = "show_cpu_temp";
+    public static final String KEY_SHOW_BATTERY_TEMP = "show_battery_temp";
+    public static final String KEY_SHOW_BATTERY_STATUS = "show_battery_status";
+    public static final String KEY_SHOW_CLOCK = "show_clock";
 
     private static final String CHANNEL_ID = "a2_tune_watcher_channel";
     private static final int NOTIFICATION_ID = 4201;
@@ -73,10 +86,19 @@ public class GameWatcherService extends Service {
     private View edgeHandleView;
     private View scrimAndSidebarRoot;
     private View boostToastView;
+    private TextView capsuleTitleView;
+    private TextView capsuleDetailView;
+    private View capsuleDot1;
+    private View capsuleDot2;
+    private View capsuleDot3;
+    private View capsuleProgressFill;
+    private LinearLayout capsuleRoot;
     private TextView fpsValueView;
     private TextView ramValueView;
     private TextView timeValueView;
     private TextView batteryValueView;
+    private TextView cpuTempValueView;
+    private TextView batTempValueView;
     private TextView statusNoteView;
 
     private boolean sidebarVisible = false;
@@ -86,6 +108,7 @@ public class GameWatcherService extends Service {
     private int frameCounter = 0;
     private int latestFps = 60;
     private int nullPollMisses = 0;
+    private int capsuleGeneration = 0;
 
     public static boolean isServiceRunning() {
         return running;
@@ -133,6 +156,35 @@ public class GameWatcherService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    private boolean isLandscape() {
+        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        mainHandler.post(() -> {
+            if (edgeHandleView != null) {
+                if (windowManager != null) {
+                    try {
+                        windowManager.removeView(edgeHandleView);
+                    } catch (Exception ignored) {
+                    }
+                }
+                edgeHandleView = null;
+                if (currentActiveGamePkg != null) {
+                    attachEdgeHandle();
+                }
+            }
+            if (sidebarVisible) {
+                closeSidebar();
+                if (currentActiveGamePkg != null) {
+                    openSidebar();
+                }
+            }
+        });
     }
 
     private SharedPreferences prefs() {
@@ -190,12 +242,24 @@ public class GameWatcherService extends Service {
                 deactivateGameMode(currentActiveGamePkg);
             }
             currentActiveGamePkg = topPkg;
-            activateGameMode(topPkg);
-            updateNotification("Booster active · " + topPkg);
+            final String launchGamePkg = topPkg;
+            final String launchMode = prefs().getString(KEY_MODE, "balanced");
+            final boolean launchDnd = prefs().getBoolean(KEY_BLOCK_DND, false);
+            final int gen = ++capsuleGeneration;
+            updateNotification("Booster active · " + launchGamePkg);
+            // Stage 1 immediately: A2 Tune activated
             mainHandler.post(() -> {
-                showBoostToast(topPkg);
+                showStagedBoostCapsule(
+                        "A2 Tune activated",
+                        launchGamePkg + " · " + launchMode.toUpperCase(Locale.US) + (launchDnd ? " · DND ON" : ""),
+                        0,
+                        Color.parseColor("#3B82F6"),
+                        gen
+                );
                 attachEdgeHandle();
             });
+            // Run actual activation, non-system cache clear, and background app force-stop
+            activateGameMode(launchGamePkg, gen);
         } else if (!inLibrary && currentActiveGamePkg != null) {
             String previousGame = currentActiveGamePkg;
             currentActiveGamePkg = null;
@@ -220,6 +284,10 @@ public class GameWatcherService extends Service {
     }
 
     private void activateGameMode(String gamePkg) {
+        activateGameMode(gamePkg, -1);
+    }
+
+    private void activateGameMode(String gamePkg, int capsuleGen) {
         SharedPreferences p = prefs();
         String mode = p.getString(KEY_MODE, "balanced");
         float scale = p.getFloat(KEY_DOWNSCALE, 0.85f);
@@ -228,9 +296,12 @@ public class GameWatcherService extends Service {
         boolean disableHw = p.getBoolean(KEY_DISABLE_HW_OVERLAYS, false);
         boolean blockDnd = p.getBoolean(KEY_BLOCK_DND, false);
 
-        StringBuilder cmd = new StringBuilder();
-        cmd.append("pm trim-caches 512M 2>/dev/null; ");
+        Set<String> protectedSet = new HashSet<>(readStringArrayPref(KEY_PROTECTED_PACKAGES));
+        protectedSet.add(getPackageName());
+        protectedSet.add(gamePkg);
 
+        // Apply game mode + display + DND first
+        StringBuilder cmd = new StringBuilder();
         if ("monster".equals(mode)) {
             cmd.append("cmd game mode performance ").append(gamePkg).append(" 2>/dev/null; ");
             cmd.append("cmd power set-fixed-performance-mode-enabled true 2>/dev/null; ");
@@ -254,20 +325,136 @@ public class GameWatcherService extends Service {
             dndActivatedByBooster = true;
             cmd.append("cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1; ");
         }
+        ShizukuHolder.exec(this, cmd.toString());
 
-        List<String> restricted = readStringArrayPref(KEY_RESTRICTED_PACKAGES);
-        if (!restricted.isEmpty()) {
-            Set<String> thirdParty = fetchThirdPartyPackages();
-            for (String appPkg : restricted) {
-                if (thirdParty.isEmpty() || thirdParty.contains(appPkg)) {
-                    cmd.append("cmd appops set ").append(appPkg).append(" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; ");
-                    cmd.append("am set-standby-bucket ").append(appPkg).append(" restricted 2>/dev/null; ");
-                    cmd.append("am force-stop ").append(appPkg).append(" 2>/dev/null; ");
+        Set<String> thirdParty = fetchThirdPartyPackages();
+
+        // Stage 2: Clear cache folders of all non-system apps (never pm clear, skipping protected/active/system)
+        int clearedCount = 0;
+        int protectedSkipped = 0;
+        StringBuilder cacheCmd = new StringBuilder();
+        for (String appPkg : thirdParty) {
+            if (!SAFE_PKG.matcher(appPkg).matches()) continue;
+            if (protectedSet.contains(appPkg)) {
+                if (!appPkg.equals(getPackageName()) && !appPkg.equals(gamePkg)) {
+                    protectedSkipped++;
                 }
+                continue;
+            }
+            cacheCmd.append("rm -rf \"/sdcard/Android/data/").append(appPkg).append("/cache/\"* 2>/dev/null; ");
+            clearedCount++;
+        }
+        if (cacheCmd.length() > 0) {
+            ShizukuHolder.exec(this, cacheCmd.toString());
+        }
+
+        if (capsuleGen >= 0) {
+            final int finalCleared = clearedCount;
+            final int finalSkipped = protectedSkipped;
+            mainHandler.postDelayed(() -> {
+                if (capsuleGen != capsuleGeneration) return;
+                String detail = "Cleared " + finalCleared + " non-system app(s)"
+                        + (finalSkipped > 0 ? " · " + finalSkipped + " protected skipped" : "");
+                updateStagedBoostCapsule(
+                        "All apps cache memory cleared",
+                        detail,
+                        1,
+                        Color.parseColor("#38BDF8")
+                );
+            }, 900);
+        }
+
+        // Stage 3: Force-stop running non-system background apps (e.g., Instagram), keeping protected & active game
+        Set<String> runningProcs = fetchRunningProcesses();
+        List<String> closedApps = new ArrayList<>();
+        StringBuilder stopCmd = new StringBuilder();
+        for (String appPkg : thirdParty) {
+            if (!SAFE_PKG.matcher(appPkg).matches()) continue;
+            if (protectedSet.contains(appPkg)) continue;
+            if (runningProcs.contains(appPkg)) {
+                stopCmd.append("am force-stop ").append(appPkg).append(" 2>/dev/null; ");
+                closedApps.add(shortAppLabel(appPkg));
             }
         }
 
-        ShizukuHolder.exec(this, cmd.toString());
+        // Also enforce game-time background restriction for user-selected apps (unless protected)
+        List<String> restricted = readStringArrayPref(KEY_RESTRICTED_PACKAGES);
+        for (String appPkg : restricted) {
+            if (protectedSet.contains(appPkg)) continue;
+            if (thirdParty.isEmpty() || thirdParty.contains(appPkg)) {
+                stopCmd.append("cmd appops set ").append(appPkg).append(" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; ");
+                stopCmd.append("am set-standby-bucket ").append(appPkg).append(" restricted 2>/dev/null; ");
+                if (!runningProcs.contains(appPkg)) {
+                    stopCmd.append("am force-stop ").append(appPkg).append(" 2>/dev/null; ");
+                }
+            }
+        }
+        if (stopCmd.length() > 0) {
+            ShizukuHolder.exec(this, stopCmd.toString());
+        }
+
+        if (capsuleGen >= 0) {
+            final int closedCount = closedApps.size();
+            final String sampleText;
+            if (closedCount == 0) {
+                sampleText = "No extra apps running" + (protectedSkipped > 0 ? " · " + protectedSkipped + " protected kept" : "");
+            } else if (closedCount <= 2) {
+                sampleText = "Closed " + closedApps.get(0) + (closedCount == 2 ? ", " + closedApps.get(1) : "")
+                        + (protectedSkipped > 0 ? " · " + protectedSkipped + " protected kept" : "");
+            } else {
+                sampleText = "Closed " + closedApps.get(0) + ", " + closedApps.get(1) + " +" + (closedCount - 2)
+                        + (protectedSkipped > 0 ? " · " + protectedSkipped + " kept" : "");
+            }
+            mainHandler.postDelayed(() -> {
+                if (capsuleGen != capsuleGeneration) return;
+                updateStagedBoostCapsule(
+                        closedCount > 0
+                                ? "Closed " + closedCount + " background app" + (closedCount == 1 ? "" : "s")
+                                : "Background apps checked",
+                        sampleText,
+                        2,
+                        Color.parseColor("#10B981")
+                );
+            }, 2400);
+
+            // Auto-hide smoothly after Stage 3
+            mainHandler.postDelayed(() -> {
+                if (capsuleGen != capsuleGeneration) return;
+                hideBoostCapsuleAnimated();
+            }, 4100);
+        }
+    }
+
+    private Set<String> fetchRunningProcesses() {
+        Set<String> runningProcs = new HashSet<>();
+        String psOut = ShizukuHolder.exec(this, "ps -A -o ARGS=");
+        if (psOut != null && !psOut.startsWith("ERROR:")) {
+            for (String line : psOut.split("\n")) {
+                String token = line.trim().split("\\s+")[0];
+                int colonIdx = token.indexOf(':');
+                if (colonIdx > 0) {
+                    token = token.substring(0, colonIdx);
+                }
+                if (!token.isEmpty()) {
+                    runningProcs.add(token);
+                }
+            }
+        }
+        return runningProcs;
+    }
+
+    private String shortAppLabel(String pkg) {
+        try {
+            PackageManager pm = getPackageManager();
+            CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+            if (label != null && label.length() > 0) {
+                return label.toString();
+            }
+        } catch (Exception ignored) {
+        }
+        int lastDot = pkg.lastIndexOf('.');
+        String tail = lastDot >= 0 && lastDot < pkg.length() - 1 ? pkg.substring(lastDot + 1) : pkg;
+        return tail.substring(0, 1).toUpperCase(Locale.US) + tail.substring(1);
     }
 
     private void deactivateGameMode(String gamePkg) {
@@ -325,46 +512,100 @@ public class GameWatcherService extends Service {
                 TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics());
     }
 
-    private void showBoostToast(String gamePkg) {
-        if (!canShowOverlay() || windowManager == null) {
+    private void showStagedBoostCapsule(
+            String title,
+            String detail,
+            int stageIndex,
+            int accent,
+            int gen
+    ) {
+        if (!canShowOverlay() || windowManager == null || gen != capsuleGeneration) {
             return;
         }
-        if (boostToastView != null) {
-            try {
-                windowManager.removeView(boostToastView);
-            } catch (Exception ignored) {
-            }
-            boostToastView = null;
-        }
+        removeBoostCapsuleImmediate();
 
-        String mode = prefs().getString(KEY_MODE, "balanced");
-        int accent = "monster".equals(mode) ? Color.parseColor("#10B981") : Color.parseColor("#3B82F6");
-
-        LinearLayout pill = new LinearLayout(this);
-        pill.setOrientation(LinearLayout.HORIZONTAL);
-        pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(dp(16), dp(10), dp(16), dp(10));
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setPadding(dp(14), dp(8), dp(14), dp(6));
 
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#E60E1319"));
-        bg.setCornerRadius(dp(16));
+        bg.setColor(Color.parseColor("#EB0B1017"));
+        bg.setCornerRadius(dp(26));
         bg.setStroke(dp(1), accent);
-        pill.setBackground(bg);
+        outer.setBackground(bg);
 
-        View dot = new View(this);
-        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        View iconDot = new View(this);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(10), dp(10));
         dotLp.rightMargin = dp(10);
         GradientDrawable dotBg = new GradientDrawable();
         dotBg.setShape(GradientDrawable.OVAL);
         dotBg.setColor(accent);
-        dot.setBackground(dotBg);
-        pill.addView(dot, dotLp);
+        iconDot.setBackground(dotBg);
+        row.addView(iconDot, dotLp);
 
-        TextView text = new TextView(this);
-        text.setTextColor(Color.WHITE);
-        text.setTextSize(12);
-        text.setText("A2 Tune · Boosted · Cache cleared · " + mode.toUpperCase(Locale.US));
-        pill.addView(text);
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        capsuleTitleView = new TextView(this);
+        capsuleTitleView.setTextColor(Color.WHITE);
+        capsuleTitleView.setTextSize(12);
+        capsuleTitleView.setTypeface(Typeface.DEFAULT_BOLD);
+        capsuleTitleView.setText(title);
+        capsuleTitleView.setSingleLine(true);
+        textCol.addView(capsuleTitleView);
+
+        capsuleDetailView = new TextView(this);
+        capsuleDetailView.setTextColor(Color.parseColor("#CBD5E1"));
+        capsuleDetailView.setTextSize(10);
+        capsuleDetailView.setText(detail);
+        capsuleDetailView.setSingleLine(true);
+        textCol.addView(capsuleDetailView);
+
+        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        textLp.rightMargin = dp(12);
+        row.addView(textCol, textLp);
+
+        LinearLayout dotsRow = new LinearLayout(this);
+        dotsRow.setOrientation(LinearLayout.HORIZONTAL);
+        dotsRow.setGravity(Gravity.CENTER_VERTICAL);
+        capsuleDot1 = makeStageDot(stageIndex >= 0 ? accent : Color.parseColor("#33FFFFFF"));
+        capsuleDot2 = makeStageDot(stageIndex >= 1 ? accent : Color.parseColor("#33FFFFFF"));
+        capsuleDot3 = makeStageDot(stageIndex >= 2 ? accent : Color.parseColor("#33FFFFFF"));
+        dotsRow.addView(capsuleDot1, makeDotLp(true));
+        dotsRow.addView(capsuleDot2, makeDotLp(true));
+        dotsRow.addView(capsuleDot3, makeDotLp(false));
+        row.addView(dotsRow);
+
+        outer.addView(row);
+
+        // Thin bottom progress bar inside capsule
+        LinearLayout barTrack = new LinearLayout(this);
+        GradientDrawable trackBg = new GradientDrawable();
+        trackBg.setColor(Color.parseColor("#1AFFFFFF"));
+        trackBg.setCornerRadius(dp(2));
+        barTrack.setBackground(trackBg);
+        LinearLayout.LayoutParams trackLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(2)
+        );
+        trackLp.topMargin = dp(5);
+        capsuleProgressFill = new View(this);
+        GradientDrawable fillBg = new GradientDrawable();
+        fillBg.setColor(accent);
+        fillBg.setCornerRadius(dp(2));
+        capsuleProgressFill.setBackground(fillBg);
+        barTrack.addView(
+                capsuleProgressFill,
+                new LinearLayout.LayoutParams(dp(48 * (stageIndex + 1)), LinearLayout.LayoutParams.MATCH_PARENT)
+        );
+        outer.addView(barTrack, trackLp);
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -375,23 +616,101 @@ public class GameWatcherService extends Service {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
         );
-        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        lp.y = dp(34);
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        lp.y = dp(24);
+
+        outer.setTranslationY(dp(24));
+        outer.setAlpha(0f);
 
         try {
-            windowManager.addView(pill, lp);
-            boostToastView = pill;
-            mainHandler.postDelayed(() -> {
-                if (boostToastView != null && windowManager != null) {
-                    try {
-                        windowManager.removeView(boostToastView);
-                    } catch (Exception ignored) {
-                    }
-                    boostToastView = null;
-                }
-            }, 2600);
+            windowManager.addView(outer, lp);
+            boostToastView = outer;
+            capsuleRoot = outer;
+            outer.animate().translationY(0f).alpha(1f).setDuration(240).start();
         } catch (Exception ignored) {
         }
+    }
+
+    private void updateStagedBoostCapsule(String title, String detail, int stageIndex, int accent) {
+        if (boostToastView == null || capsuleTitleView == null || capsuleDetailView == null) {
+            return;
+        }
+        capsuleTitleView.setText(title);
+        capsuleDetailView.setText(detail);
+        if (capsuleRoot != null) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#EB0B1017"));
+            bg.setCornerRadius(dp(26));
+            bg.setStroke(dp(1), accent);
+            capsuleRoot.setBackground(bg);
+        }
+        int dim = Color.parseColor("#33FFFFFF");
+        setDotColor(capsuleDot1, stageIndex >= 0 ? accent : dim);
+        setDotColor(capsuleDot2, stageIndex >= 1 ? accent : dim);
+        setDotColor(capsuleDot3, stageIndex >= 2 ? accent : dim);
+        if (capsuleProgressFill != null) {
+            GradientDrawable fillBg = new GradientDrawable();
+            fillBg.setColor(accent);
+            fillBg.setCornerRadius(dp(2));
+            capsuleProgressFill.setBackground(fillBg);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) capsuleProgressFill.getLayoutParams();
+            lp.width = dp(60 * (stageIndex + 1));
+            capsuleProgressFill.setLayoutParams(lp);
+        }
+    }
+
+    private void hideBoostCapsuleAnimated() {
+        if (boostToastView == null || windowManager == null) {
+            return;
+        }
+        final View viewToRemove = boostToastView;
+        viewToRemove.animate()
+                .translationY(dp(28))
+                .alpha(0f)
+                .setDuration(260)
+                .withEndAction(() -> {
+                    if (boostToastView == viewToRemove) {
+                        removeBoostCapsuleImmediate();
+                    }
+                })
+                .start();
+    }
+
+    private void removeBoostCapsuleImmediate() {
+        if (boostToastView != null && windowManager != null) {
+            try {
+                windowManager.removeView(boostToastView);
+            } catch (Exception ignored) {
+            }
+        }
+        boostToastView = null;
+        capsuleRoot = null;
+        capsuleTitleView = null;
+        capsuleDetailView = null;
+        capsuleDot1 = null;
+        capsuleDot2 = null;
+        capsuleDot3 = null;
+        capsuleProgressFill = null;
+    }
+
+    private View makeStageDot(int color) {
+        View dot = new View(this);
+        setDotColor(dot, color);
+        return dot;
+    }
+
+    private void setDotColor(View dot, int color) {
+        if (dot == null) return;
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(color);
+        dot.setBackground(d);
+    }
+
+    private LinearLayout.LayoutParams makeDotLp(boolean withMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(5), dp(5));
+        if (withMargin) lp.rightMargin = dp(4);
+        return lp;
     }
 
     private void attachEdgeHandle() {
@@ -401,14 +720,31 @@ public class GameWatcherService extends Service {
 
         LinearLayout handle = new LinearLayout(this);
         handle.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        handle.setPadding(dp(2), 0, 0, 0);
+        final boolean landscape = isLandscape();
+        final int screenH = getResources().getDisplayMetrics().heightPixels;
+        final String handleMode = prefs().getString(KEY_MODE, "balanced");
+        final int handleAccent = "monster".equals(handleMode)
+                ? Color.parseColor("#10B981")
+                : ("balanced".equals(handleMode) ? Color.parseColor("#3B82F6") : Color.parseColor("#38BDF8"));
+
+        // Curved frosted Vivo side-hide pill (tucked flush on upper-left edge clear of landscape joysticks)
+        LinearLayout pillTab = new LinearLayout(this);
+        pillTab.setGravity(Gravity.CENTER);
+        GradientDrawable tabBg = new GradientDrawable();
+        tabBg.setColor(Color.parseColor("#D9121923"));
+        tabBg.setCornerRadii(new float[]{0, 0, dp(10), dp(10), dp(10), dp(10), 0, 0});
+        tabBg.setStroke(dp(1), Color.parseColor("#44FFFFFF"));
+        pillTab.setBackground(tabBg);
 
         View bar = new View(this);
         GradientDrawable barBg = new GradientDrawable();
-        barBg.setColor(Color.parseColor("#8838BDF8"));
+        barBg.setColor(handleAccent);
         barBg.setCornerRadius(dp(4));
         bar.setBackground(barBg);
-        handle.addView(bar, new LinearLayout.LayoutParams(dp(4), dp(52)));
+        pillTab.addView(bar, new LinearLayout.LayoutParams(dp(3), landscape ? dp(22) : dp(30)));
+
+        LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(dp(9), landscape ? dp(46) : dp(56));
+        handle.addView(pillTab, tabLp);
 
         final float[] downX = new float[1];
         final boolean[] opened = new boolean[1];
@@ -431,14 +767,16 @@ public class GameWatcherService extends Service {
         });
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                dp(22),
-                dp(130),
+                dp(26),
+                landscape ? dp(76) : dp(88),
                 overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
         );
-        lp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        // Upper-left edge: stays above Free Fire/BGMI left-thumb joystick in landscape
+        lp.gravity = Gravity.START | Gravity.TOP;
+        lp.y = Math.round(screenH * (landscape ? 0.22f : 0.25f));
 
         try {
             windowManager.addView(handle, lp);
@@ -453,82 +791,203 @@ public class GameWatcherService extends Service {
         }
         sidebarVisible = true;
 
+        final boolean landscape = isLandscape();
+        final int screenW = getResources().getDisplayMetrics().widthPixels;
+        final String mode = prefs().getString(KEY_MODE, "balanced");
+        final int activeAccent = "monster".equals(mode)
+                ? Color.parseColor("#10B981")
+                : ("balanced".equals(mode) ? Color.parseColor("#3B82F6") : Color.parseColor("#38BDF8"));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
-        root.setBackgroundColor(Color.parseColor("#55000000"));
+        root.setBackgroundColor(Color.parseColor("#66000000"));
         root.setOnClickListener(v -> closeSidebar());
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
 
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(14), dp(16), dp(14), dp(16));
+        panel.setPadding(dp(12), landscape ? dp(10) : dp(14), dp(12), landscape ? dp(10) : dp(14));
         panel.setClickable(true);
 
         GradientDrawable panelBg = new GradientDrawable();
-        panelBg.setColor(Color.parseColor("#F20D1117"));
-        panelBg.setCornerRadii(new float[]{0, 0, dp(18), dp(18), dp(18), dp(18), 0, 0});
-        panelBg.setStroke(dp(1), Color.parseColor("#3310B981"));
+        panelBg.setColor(Color.parseColor("#F20D131B"));
+        panelBg.setCornerRadii(new float[]{0, 0, dp(16), dp(16), dp(16), dp(16), 0, 0});
+        panelBg.setStroke(dp(1), activeAccent);
         panel.setBackground(panelBg);
 
+        // Compact Vivo Header: A2 Badge | Game Name + Orientation | Live Time & Battery
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setPadding(0, 0, 0, landscape ? dp(6) : dp(8));
+
+        TextView badge = new TextView(this);
+        badge.setText("A2");
+        badge.setTextColor(Color.parseColor("#0B0D10"));
+        badge.setTextSize(10);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setGravity(Gravity.CENTER);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(activeAccent);
+        badgeBg.setCornerRadius(dp(6));
+        badge.setBackground(badgeBg);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(dp(24), dp(24));
+        badgeLp.rightMargin = dp(8);
+        headerRow.addView(badge, badgeLp);
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(this);
-        title.setText("A2 Tune · Game Sidebar");
+        title.setText(currentActiveGamePkg != null ? shortAppLabel(currentActiveGamePkg) : "Active Game");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(14);
+        title.setTextSize(13);
+        title.setSingleLine(true);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        panel.addView(title);
+        titleCol.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(currentActiveGamePkg != null ? currentActiveGamePkg : "Active Game");
-        sub.setTextColor(Color.parseColor("#38BDF8"));
-        sub.setTextSize(11);
-        sub.setPadding(0, dp(2), 0, dp(10));
-        panel.addView(sub);
+        sub.setText("Game Sidebar · " + (landscape ? "Landscape" : "Portrait"));
+        sub.setTextColor(Color.parseColor("#94A3B8"));
+        sub.setTextSize(9);
+        titleCol.addView(sub);
+        headerRow.addView(titleCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 4-Column Telemetry Strip: FPS | CPU | GPU | RAM
+        final boolean showClock = prefs().getBoolean(KEY_SHOW_CLOCK, true);
+        final boolean showBatteryStatus = prefs().getBoolean(KEY_SHOW_BATTERY_STATUS, true);
+        final boolean showFps = prefs().getBoolean(KEY_SHOW_FPS, true);
+        final boolean showRam = prefs().getBoolean(KEY_SHOW_RAM, true);
+        final boolean showCpuTemp = prefs().getBoolean(KEY_SHOW_CPU_TEMP, true);
+        final boolean showBatTemp = prefs().getBoolean(KEY_SHOW_BATTERY_TEMP, true);
+
+        timeValueView = null;
+        batteryValueView = null;
+        fpsValueView = null;
+        ramValueView = null;
+        cpuTempValueView = null;
+        batTempValueView = null;
+
+        // Live Time & Battery chip (respects user visibility toggles)
+        if (showClock || showBatteryStatus) {
+            LinearLayout chip = new LinearLayout(this);
+            chip.setOrientation(LinearLayout.HORIZONTAL);
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setPadding(dp(7), dp(4), dp(7), dp(4));
+            GradientDrawable chipBg = new GradientDrawable();
+            chipBg.setColor(Color.parseColor("#18222E"));
+            chipBg.setCornerRadius(dp(6));
+            chipBg.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
+            chip.setBackground(chipBg);
+            if (showClock) {
+                timeValueView = new TextView(this);
+                timeValueView.setText(getCurrentTimeText());
+                timeValueView.setTextColor(Color.parseColor("#E2E8F0"));
+                timeValueView.setTextSize(9);
+                timeValueView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                chip.addView(timeValueView);
+            }
+            if (showClock && showBatteryStatus) {
+                TextView sep = new TextView(this);
+                sep.setText(" · ");
+                sep.setTextColor(Color.parseColor("#64748B"));
+                sep.setTextSize(9);
+                chip.addView(sep);
+            }
+            if (showBatteryStatus) {
+                batteryValueView = new TextView(this);
+                batteryValueView.setText(getBatteryText());
+                batteryValueView.setTextColor(Color.parseColor("#10B981"));
+                batteryValueView.setTextSize(9);
+                batteryValueView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                chip.addView(batteryValueView);
+            }
+            headerRow.addView(chip);
+        }
+        panel.addView(headerRow);
+
+        // Telemetry Box: FPS centered above | CPU & GPU dials side-by-side (optional temps in between) | RAM centered below
         LinearLayout metricsRow = new LinearLayout(this);
-        metricsRow.setOrientation(LinearLayout.HORIZONTAL);
-        metricsRow.setPadding(dp(8), dp(8), dp(8), dp(8));
+        metricsRow.setOrientation(LinearLayout.VERTICAL);
+        metricsRow.setGravity(Gravity.CENTER_HORIZONTAL);
+        metricsRow.setPadding(dp(7), dp(7), dp(7), dp(7));
         GradientDrawable metricsBg = new GradientDrawable();
-        metricsBg.setColor(Color.parseColor("#131922"));
-        metricsBg.setCornerRadius(dp(12));
+        metricsBg.setColor(Color.parseColor("#090C11"));
+        metricsBg.setCornerRadius(dp(10));
+        metricsBg.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
         metricsRow.setBackground(metricsBg);
 
-        String mode = prefs().getString(KEY_MODE, "balanced");
-        String cpuTarget = "monster".equals(mode) ? "90%" : ("balanced".equals(mode) ? "50%" : "35%");
-        String gpuTarget = cpuTarget;
+        if (showFps) {
+            fpsValueView = addInlineStatChip(metricsRow, "FPS", String.valueOf(latestFps), "#FFFFFF", "#121923", "#24FFFFFF", false);
+        }
 
-        fpsValueView = addMetricCell(metricsRow, "FPS", String.valueOf(latestFps), "#10B981");
-        addMetricCell(metricsRow, "CPU", cpuTarget, "#38BDF8");
-        addMetricCell(metricsRow, "GPU", gpuTarget, "#3B82F6");
-        ramValueView = addMetricCell(metricsRow, "FREE", getFreeRamText(), "#E2E8F0");
-        panel.addView(metricsRow);
-
-        // Current Time & Battery % Row
-        LinearLayout clockBatRow = new LinearLayout(this);
-        clockBatRow.setOrientation(LinearLayout.HORIZONTAL);
-        clockBatRow.setPadding(dp(8), dp(6), dp(8), dp(8));
-        GradientDrawable cbBg = new GradientDrawable();
-        cbBg.setColor(Color.parseColor("#131922"));
-        cbBg.setCornerRadius(dp(10));
-        clockBatRow.setBackground(cbBg);
-        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
+        LinearLayout dialsRow = new LinearLayout(this);
+        dialsRow.setOrientation(LinearLayout.HORIZONTAL);
+        dialsRow.setGravity(Gravity.CENTER_VERTICAL);
+        dialsRow.setBaselineAligned(false);
+        LinearLayout.LayoutParams dialsRowLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        cbLp.topMargin = dp(6);
-        timeValueView = addMetricCell(clockBatRow, "TIME", getCurrentTimeText(), "#38BDF8");
-        batteryValueView = addMetricCell(clockBatRow, "BATTERY", getBatteryText(), "#10B981");
-        panel.addView(clockBatRow, cbLp);
+        dialsRowLp.topMargin = showFps ? dp(6) : 0;
+        dialsRowLp.bottomMargin = showRam ? dp(6) : 0;
 
-        // Mode Switcher
-        addSectionLabel(panel, "Performance Mode");
+        int loadPct = "monster".equals(mode) ? 90 : ("balanced".equals(mode) ? 50 : 35);
+        int cpuColor = "monster".equals(mode) ? Color.parseColor("#10B981") : Color.parseColor("#38BDF8");
+        int gpuColor = "monster".equals(mode) ? Color.parseColor("#38BDF8") : Color.parseColor("#3B82F6");
+        int batTempColor = "monster".equals(mode) ? Color.parseColor("#38BDF8") : Color.parseColor("#10B981");
+        int dialSize = dp(60);
+        int rowHeight = dialSize + dp(16);
+
+        LinearLayout cpuBox = makeDialBox();
+        cpuBox.addView(new CircularDialView(this, "CPU", loadPct, cpuColor), new LinearLayout.LayoutParams(dialSize, dialSize));
+        LinearLayout.LayoutParams cpuBoxLp = new LinearLayout.LayoutParams(0, rowHeight, 1f);
+        cpuBoxLp.rightMargin = dp(6);
+        dialsRow.addView(cpuBox, cpuBoxLp);
+
+        // Center column: Small CPU & Battery temperature circles (only rendered if at least one is enabled)
+        if (showCpuTemp || showBatTemp) {
+            LinearLayout tempCol = new LinearLayout(this);
+            tempCol.setOrientation(LinearLayout.VERTICAL);
+            tempCol.setGravity(Gravity.CENTER);
+            int batTempC = getBatteryTempC();
+            if (showCpuTemp) {
+                int cpuTempC = getCpuTempC(mode, batTempC);
+                cpuTempValueView = addTempCircle(tempCol, "CPU", cpuTempC + "°", cpuColor, showBatTemp);
+            }
+            if (showBatTemp) {
+                batTempValueView = addTempCircle(tempCol, "BAT", batTempC + "°", batTempColor, false);
+            }
+            LinearLayout.LayoutParams tempColLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    rowHeight
+            );
+            tempColLp.rightMargin = dp(6);
+            dialsRow.addView(tempCol, tempColLp);
+        }
+
+        LinearLayout gpuBox = makeDialBox();
+        gpuBox.addView(new CircularDialView(this, "GPU", loadPct, gpuColor), new LinearLayout.LayoutParams(dialSize, dialSize));
+        dialsRow.addView(gpuBox, new LinearLayout.LayoutParams(0, rowHeight, 1f));
+        metricsRow.addView(dialsRow, dialsRowLp);
+
+        if (showRam) {
+            ramValueView = addInlineStatChip(metricsRow, "RAM", getFreeRamText(), "#10B981", "#0D1E1A", "#5510B981", true);
+        }
+
+        // 3-Box Vivo Performance Mode Selector
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (final String m : new String[]{"normal", "balanced", "monster"}) {
+        String[] modeIds = new String[]{"normal", "balanced", "monster"};
+        for (int i = 0; i < modeIds.length; i++) {
+            final String m = modeIds[i];
             boolean active = m.equals(mode);
+            String mColor = "monster".equals(m) ? "#10B981" : ("balanced".equals(m) ? "#3B82F6" : "#38BDF8");
             TextView btn = makeActionButton(
                     m.substring(0, 1).toUpperCase(Locale.US) + m.substring(1),
-                    active ? ("monster".equals(m) ? "#10B981" : "#3B82F6") : "#1A222C",
-                    active ? "#0B0D10" : "#E2E8F0"
+                    active ? "#14202D" : "#0C1219",
+                    active ? mColor : "#22FFFFFF",
+                    active ? mColor : "#CBD5E1"
             );
             btn.setOnClickListener(v -> {
                 prefs().edit().putString(KEY_MODE, m).apply();
@@ -547,22 +1006,23 @@ public class GameWatcherService extends Service {
                 openSidebar();
             });
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            blp.rightMargin = dp(6);
+            if (i < modeIds.length - 1) blp.rightMargin = dp(5);
             modeRow.addView(btn, blp);
         }
-        panel.addView(modeRow);
 
-        // Refresh Target Switcher
-        addSectionLabel(panel, "Refresh Cap");
+        // Refresh Cap Boxy Grid Selector (Render scale stays hidden at default)
         LinearLayout hzRow = new LinearLayout(this);
         hzRow.setOrientation(LinearLayout.HORIZONTAL);
         int curHz = prefs().getInt(KEY_REFRESH_TARGET, 45);
-        for (final int hz : new int[]{30, 45, 60}) {
+        int[] hzChoices = new int[]{30, 45, 60};
+        for (int i = 0; i < hzChoices.length; i++) {
+            final int hz = hzChoices[i];
             boolean active = curHz == hz;
             TextView btn = makeActionButton(
                     hz + " Hz",
-                    active ? "#38BDF8" : "#1A222C",
-                    active ? "#0B0D10" : "#E2E8F0"
+                    active ? "#12263A" : "#0C1219",
+                    active ? "#38BDF8" : "#22FFFFFF",
+                    active ? "#BAE6FD" : "#94A3B8"
             );
             btn.setOnClickListener(v -> {
                 prefs().edit().putInt(KEY_REFRESH_TARGET, hz).apply();
@@ -574,70 +1034,49 @@ public class GameWatcherService extends Service {
                 openSidebar();
             });
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            hlp.rightMargin = dp(6);
+            if (i < hzChoices.length - 1) hlp.rightMargin = dp(5);
             hzRow.addView(btn, hlp);
         }
-        panel.addView(hzRow);
 
-        // Quick Actions (No call rejection, no screenshot, no recorder, no animation toggle)
-        addSectionLabel(panel, "Game Actions");
-        LinearLayout actRow = new LinearLayout(this);
-        actRow.setOrientation(LinearLayout.HORIZONTAL);
+        // 3 Boxy Vivo Quick Tool Tiles: Clear Cache | DND | Close BG
+        LinearLayout tilesRow = new LinearLayout(this);
+        tilesRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView clearBtn = makeActionButton("Clear Cache", "#10B981", "#0B0D10");
+        TextView clearBtn = makeActionButton("Clear\nCache", "#0E1E1A", "#5510B981", "#34D399");
         clearBtn.setOnClickListener(v -> {
             if (statusNoteView != null) {
-                statusNoteView.setText("Trimming caches & sweeping RAM...");
+                statusNoteView.setText("Clearing non-system app caches...");
             }
             Executors.newSingleThreadExecutor().execute(() -> {
-                ShizukuHolder.exec(this, "pm trim-caches 512M 2>/dev/null");
-                mainHandler.post(() -> {
-                    if (ramValueView != null) ramValueView.setText(getFreeRamText());
-                    if (statusNoteView != null) statusNoteView.setText("Cache cleared via Shizuku");
-                });
-            });
-        });
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        clp.rightMargin = dp(6);
-        actRow.addView(clearBtn, clp);
-
-        TextView stopBgBtn = makeActionButton("Restrict BG", "#3B82F6", "#0B0D10");
-        stopBgBtn.setOnClickListener(v -> {
-            if (statusNoteView != null) {
-                statusNoteView.setText("Restricting selected non-system apps...");
-            }
-            Executors.newSingleThreadExecutor().execute(() -> {
-                List<String> restricted = readStringArrayPref(KEY_RESTRICTED_PACKAGES);
+                Set<String> thirdParty = fetchThirdPartyPackages();
+                Set<String> skip = new HashSet<>(readStringArrayPref(KEY_PROTECTED_PACKAGES));
+                skip.add(getPackageName());
+                if (currentActiveGamePkg != null) skip.add(currentActiveGamePkg);
                 StringBuilder c = new StringBuilder();
-                for (String pkg : restricted) {
-                    c.append("cmd appops set ").append(pkg).append(" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; ");
-                    c.append("am force-stop ").append(pkg).append(" 2>/dev/null; ");
+                int count = 0;
+                for (String pkg : thirdParty) {
+                    if (skip.contains(pkg)) continue;
+                    c.append("rm -rf \"/sdcard/Android/data/").append(pkg).append("/cache/\"* 2>/dev/null; ");
+                    count++;
                 }
                 if (c.length() > 0) {
                     ShizukuHolder.exec(this, c.toString());
                 }
+                final int finalCount = count;
                 mainHandler.post(() -> {
                     if (ramValueView != null) ramValueView.setText(getFreeRamText());
-                    if (statusNoteView != null) {
-                        statusNoteView.setText(restricted.size() + " selected app(s) restricted");
-                    }
+                    if (statusNoteView != null) statusNoteView.setText("Cleared " + finalCount + " cache(s) · Protected skipped");
                 });
             });
         });
-        actRow.addView(stopBgBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        panel.addView(actRow);
 
         boolean dndOn = prefs().getBoolean(KEY_BLOCK_DND, false);
         TextView dndBtn = makeActionButton(
-                dndOn ? "DND Notifications: Blocked (Tap to Unblock)" : "DND Notifications: Normal (Tap to Block)",
-                dndOn ? "#10B981" : "#1A222C",
-                dndOn ? "#0B0D10" : "#E2E8F0"
+                dndOn ? "DND\nOn" : "DND\nOff",
+                dndOn ? "#0C2A42" : "#0C1219",
+                dndOn ? "#7738BDF8" : "#22FFFFFF",
+                dndOn ? "#38BDF8" : "#CBD5E1"
         );
-        LinearLayout.LayoutParams dndLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        dndLp.topMargin = dp(8);
         dndBtn.setOnClickListener(v -> {
             boolean nextDnd = !prefs().getBoolean(KEY_BLOCK_DND, false);
             dndActivatedByBooster = nextDnd;
@@ -651,21 +1090,72 @@ public class GameWatcherService extends Service {
             closeSidebar();
             openSidebar();
         });
-        panel.addView(dndBtn, dndLp);
+
+        TextView stopBgBtn = makeActionButton("Close\nBG Apps", "#102033", "#553B82F6", "#60A5FA");
+        stopBgBtn.setOnClickListener(v -> {
+            if (statusNoteView != null) {
+                statusNoteView.setText("Closing running background apps...");
+            }
+            Executors.newSingleThreadExecutor().execute(() -> {
+                Set<String> thirdParty = fetchThirdPartyPackages();
+                Set<String> runningProcs = fetchRunningProcesses();
+                Set<String> skip = new HashSet<>(readStringArrayPref(KEY_PROTECTED_PACKAGES));
+                skip.add(getPackageName());
+                if (currentActiveGamePkg != null) skip.add(currentActiveGamePkg);
+                StringBuilder c = new StringBuilder();
+                int closed = 0;
+                for (String pkg : thirdParty) {
+                    if (skip.contains(pkg) || !runningProcs.contains(pkg)) continue;
+                    c.append("am force-stop ").append(pkg).append(" 2>/dev/null; ");
+                    closed++;
+                }
+                if (c.length() > 0) {
+                    ShizukuHolder.exec(this, c.toString());
+                }
+                final int finalClosed = closed;
+                mainHandler.post(() -> {
+                    if (ramValueView != null) ramValueView.setText(getFreeRamText());
+                    if (statusNoteView != null) {
+                        statusNoteView.setText("Closed " + finalClosed + " app(s) · Protected kept");
+                    }
+                });
+            });
+        });
+
+        LinearLayout.LayoutParams tLp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tLp1.rightMargin = dp(5);
+        LinearLayout.LayoutParams tLp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tLp2.rightMargin = dp(5);
+        LinearLayout.LayoutParams tLp3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tilesRow.addView(clearBtn, tLp1);
+        tilesRow.addView(dndBtn, tLp2);
+        tilesRow.addView(stopBgBtn, tLp3);
+
+        // Slim Single-Column Vivo Box Grid: Telemetry -> Performance Mode -> Quick Tools -> Refresh Cap
+        panel.addView(metricsRow);
+        addSectionLabel(panel, "Performance Mode");
+        panel.addView(modeRow);
+        addSectionLabel(panel, "Quick Tools");
+        panel.addView(tilesRow);
+        addSectionLabel(panel, "Refresh Cap");
+        panel.addView(hzRow);
 
         statusNoteView = new TextView(this);
-        statusNoteView.setText("Tap outside sidebar to hide · System apps protected");
+        statusNoteView.setText("Protected & system apps skipped");
         statusNoteView.setTextColor(Color.parseColor("#94A3B8"));
-        statusNoteView.setTextSize(10);
-        statusNoteView.setPadding(0, dp(10), 0, 0);
+        statusNoteView.setTextSize(9);
+        statusNoteView.setPadding(0, dp(7), 0, 0);
         panel.addView(statusNoteView);
 
+        scroll.addView(panel);
+
+        int panelWidth = Math.min(dp(286), Math.round(screenW * 0.82f));
         LinearLayout.LayoutParams panelLp = new LinearLayout.LayoutParams(
-                dp(296),
+                panelWidth,
                 WindowManager.LayoutParams.WRAP_CONTENT
         );
         panelLp.gravity = Gravity.CENTER_VERTICAL;
-        root.addView(panel, panelLp);
+        root.addView(scroll, panelLp);
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -699,6 +1189,7 @@ public class GameWatcherService extends Service {
     }
 
     private void removeAllOverlays() {
+        capsuleGeneration++;
         closeSidebar();
         if (edgeHandleView != null && windowManager != null) {
             try {
@@ -707,13 +1198,7 @@ public class GameWatcherService extends Service {
             }
             edgeHandleView = null;
         }
-        if (boostToastView != null && windowManager != null) {
-            try {
-                windowManager.removeView(boostToastView);
-            } catch (Exception ignored) {
-            }
-            boostToastView = null;
-        }
+        removeBoostCapsuleImmediate();
     }
 
     private void startChoreographerFpsLoop() {
@@ -746,54 +1231,252 @@ public class GameWatcherService extends Service {
                     if (batteryValueView != null) {
                         batteryValueView.setText(getBatteryText());
                     }
+                    int batTempNow = getBatteryTempC();
+                    if (batTempValueView != null) {
+                        batTempValueView.setText(batTempNow + "°");
+                    }
+                    if (cpuTempValueView != null) {
+                        String curMode = prefs().getString(KEY_MODE, "balanced");
+                        cpuTempValueView.setText(getCpuTempC(curMode, batTempNow) + "°");
+                    }
                 }
                 Choreographer.getInstance().postFrameCallback(this);
             }
         });
     }
 
-    private TextView addMetricCell(LinearLayout parent, String label, String value, String colorHex) {
-        LinearLayout cell = new LinearLayout(this);
-        cell.setOrientation(LinearLayout.VERTICAL);
-        cell.setGravity(Gravity.CENTER);
+    private LinearLayout makeDialBox() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(2), dp(4), dp(2), dp(4));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#0C1219"));
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(dp(1), Color.parseColor("#18FFFFFF"));
+        box.setBackground(bg);
+        return box;
+    }
+
+    private TextView addTempCircle(
+            LinearLayout parent,
+            String label,
+            String value,
+            int accentColor,
+            boolean addBottomGap
+    ) {
+        int size = dp(36);
+        LinearLayout circle = new LinearLayout(this);
+        circle.setOrientation(LinearLayout.VERTICAL);
+        circle.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        int tint = Color.argb(36, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor));
+        int stroke = Color.argb(190, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor));
+        bg.setColor(tint);
+        bg.setStroke(dp(1), stroke);
+        circle.setBackground(bg);
 
         TextView val = new TextView(this);
         val.setText(value);
-        val.setTextColor(Color.parseColor(colorHex));
-        val.setTextSize(14);
+        val.setTextColor(Color.WHITE);
+        val.setTextSize(9.5f);
         val.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        cell.addView(val);
+        val.setIncludeFontPadding(false);
+        circle.addView(val);
 
         TextView lbl = new TextView(this);
         lbl.setText(label);
-        lbl.setTextColor(Color.parseColor("#94A3B8"));
-        lbl.setTextSize(10);
-        cell.addView(lbl);
+        lbl.setTextColor(accentColor);
+        lbl.setTextSize(6.5f);
+        lbl.setTypeface(Typeface.DEFAULT_BOLD);
+        lbl.setIncludeFontPadding(false);
+        circle.addView(lbl);
 
-        parent.addView(cell, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+        if (addBottomGap) lp.bottomMargin = dp(4);
+        parent.addView(circle, lp);
         return val;
+    }
+
+    private int getBatteryTempC() {
+        try {
+            Intent status = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (status != null) {
+                int tenths = status.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
+                if (tenths > 0) {
+                    return Math.round(tenths / 10f);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return 34;
+    }
+
+    private int getCpuTempC(String mode, int batteryTempFallback) {
+        String[] zones = new String[]{
+                "/sys/class/thermal/thermal_zone0/temp",
+                "/sys/class/thermal/thermal_zone1/temp"
+        };
+        for (String path : zones) {
+            try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(path))) {
+                String line = br.readLine();
+                if (line != null) {
+                    float raw = Float.parseFloat(line.trim());
+                    float celsius = raw > 1000f ? raw / 1000f : raw;
+                    if (celsius >= 20f && celsius <= 105f) {
+                        return Math.round(celsius);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        int offset = "monster".equals(mode) ? 10 : ("balanced".equals(mode) ? 6 : 3);
+        return batteryTempFallback + offset;
+    }
+
+    private TextView addInlineStatChip(
+            LinearLayout parent,
+            String label,
+            String value,
+            String fgHex,
+            String bgHex,
+            String borderHex,
+            boolean isBottom
+    ) {
+        LinearLayout chip = new LinearLayout(this);
+        chip.setOrientation(LinearLayout.HORIZONTAL);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(12), dp(4), dp(12), dp(4));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(bgHex));
+        bg.setCornerRadius(dp(6));
+        bg.setStroke(dp(1), Color.parseColor(borderHex));
+        chip.setBackground(bg);
+
+        TextView lbl = new TextView(this);
+        lbl.setText(label);
+        lbl.setTextColor(Color.parseColor(isBottom ? "#CBD5E1" : "#94A3B8"));
+        lbl.setTextSize(8.5f);
+        lbl.setAllCaps(true);
+        LinearLayout.LayoutParams lblLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        lblLp.rightMargin = dp(6);
+        chip.addView(lbl, lblLp);
+
+        TextView val = new TextView(this);
+        val.setText(value);
+        val.setTextColor(Color.parseColor(fgHex));
+        val.setTextSize(11.5f);
+        val.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        chip.addView(val);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        parent.addView(chip, lp);
+        return val;
+    }
+
+    private final class CircularDialView extends View {
+        private final String label;
+        private final int percent;
+        private final int arcColor;
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint valuePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF oval = new RectF();
+
+        CircularDialView(Context context, String label, int percent, int arcColor) {
+            super(context);
+            this.label = label;
+            this.percent = Math.max(0, Math.min(100, percent));
+            this.arcColor = arcColor;
+
+            trackPaint.setStyle(Paint.Style.STROKE);
+            trackPaint.setStrokeWidth(dp(4));
+            trackPaint.setColor(Color.parseColor("#18FFFFFF"));
+
+            tickPaint.setStyle(Paint.Style.STROKE);
+            tickPaint.setStrokeWidth(dp(1));
+            tickPaint.setColor(Color.parseColor("#2EFFFFFF"));
+            tickPaint.setPathEffect(new DashPathEffect(new float[]{dp(2), dp(3)}, 0));
+
+            arcPaint.setStyle(Paint.Style.STROKE);
+            arcPaint.setStrokeWidth(dp(4));
+            arcPaint.setStrokeCap(Paint.Cap.ROUND);
+            arcPaint.setColor(arcColor);
+
+            valuePaint.setColor(Color.WHITE);
+            valuePaint.setTextAlign(Paint.Align.CENTER);
+            valuePaint.setTypeface(Typeface.MONOSPACE);
+            valuePaint.setFakeBoldText(true);
+            valuePaint.setTextSize(dp(11));
+
+            labelPaint.setColor(Color.parseColor("#94A3B8"));
+            labelPaint.setTextAlign(Paint.Align.CENTER);
+            labelPaint.setTextSize(dp(8));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            float pad = dp(4);
+            float size = Math.min(w, h) - pad * 2f;
+            float left = (w - size) / 2f;
+            float top = (h - size) / 2f;
+            oval.set(left, top, left + size, top + size);
+
+            canvas.drawOval(oval, trackPaint);
+
+            float innerInset = dp(6);
+            canvas.drawOval(
+                    left + innerInset,
+                    top + innerInset,
+                    left + size - innerInset,
+                    top + size - innerInset,
+                    tickPaint
+            );
+
+            float sweep = 360f * (percent / 100f);
+            canvas.drawArc(oval, -90f, sweep, false, arcPaint);
+
+            float cx = w / 2f;
+            float cy = h / 2f;
+            canvas.drawText(percent + "%", cx, cy + dp(1), valuePaint);
+            canvas.drawText(label, cx, cy + dp(11), labelPaint);
+        }
     }
 
     private void addSectionLabel(LinearLayout parent, String text) {
         TextView label = new TextView(this);
         label.setText(text);
         label.setTextColor(Color.parseColor("#94A3B8"));
-        label.setTextSize(11);
-        label.setPadding(0, dp(10), 0, dp(6));
+        label.setTextSize(10);
+        label.setPadding(0, dp(9), 0, dp(5));
         parent.addView(label);
     }
 
-    private TextView makeActionButton(String title, String bgHex, String fgHex) {
+    private TextView makeActionButton(String title, String bgHex, String borderHex, String fgHex) {
         TextView btn = new TextView(this);
         btn.setText(title);
         btn.setTextColor(Color.parseColor(fgHex));
-        btn.setTextSize(11);
+        btn.setTextSize(10);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         btn.setGravity(Gravity.CENTER);
-        btn.setPadding(dp(8), dp(9), dp(8), dp(9));
+        btn.setPadding(dp(6), dp(9), dp(6), dp(9));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(bgHex));
-        bg.setCornerRadius(dp(10));
+        bg.setCornerRadius(dp(9));
+        bg.setStroke(dp(1), Color.parseColor(borderHex));
         btn.setBackground(bg);
         return btn;
     }

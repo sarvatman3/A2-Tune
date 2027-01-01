@@ -25,6 +25,7 @@ interface CommandsViewProps {
   activeGame: GameEntry | null;
   games: GameEntry[];
   restrictedPackages: string[];
+  protectedPackages: string[];
   settings: TunerSettings;
 }
 
@@ -33,10 +34,11 @@ export function CommandsView({
   activeGame,
   games,
   restrictedPackages,
+  protectedPackages,
   settings,
 }: CommandsViewProps) {
   const [scriptKind, setScriptKind] = useState<'auto' | 'apply' | 'revert'>('auto');
-  const [prefixAdb, setPrefixAdb] = useState(false);
+  const prefixAdb = false;
   const [copiedAll, setCopiedAll] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [shizukuStatus, setShizukuStatus] = useState<ShizukuStatus | null>(null);
@@ -98,6 +100,7 @@ export function CommandsView({
       await syncNativeBoosterConfig({
         libraryPackages: games.map((g) => g.packageName),
         restrictedPackages,
+        protectedPackages,
         mode,
         settings,
       });
@@ -137,13 +140,27 @@ export function CommandsView({
 
   const commands = useMemo(() => {
     if (scriptKind === 'auto') {
-      return buildAutoLifecycleCommands(mode, games, settings, restrictedPackages, prefixAdb);
+      return buildAutoLifecycleCommands(
+        mode,
+        games,
+        settings,
+        restrictedPackages,
+        prefixAdb,
+        protectedPackages,
+      );
     }
     if (scriptKind === 'apply') {
-      return buildApplyCommands(mode, activeGame, settings, prefixAdb, restrictedPackages);
+      return buildApplyCommands(
+        mode,
+        activeGame,
+        settings,
+        prefixAdb,
+        restrictedPackages,
+        protectedPackages,
+      );
     }
     return buildRevertCommands(activeGame, prefixAdb, restrictedPackages);
-  }, [scriptKind, mode, activeGame, games, restrictedPackages, settings, prefixAdb]);
+  }, [scriptKind, mode, activeGame, games, restrictedPackages, protectedPackages, settings, prefixAdb]);
 
   const fullScript = useMemo(() => {
     const title =
@@ -205,7 +222,9 @@ export function CommandsView({
             <span aria-hidden="true" className="mx-2 text-slate-600">·</span>
             {games.length} library games
             <span aria-hidden="true" className="mx-2 text-slate-600">·</span>
-            {restrictedPackages.length} restricted app(s)
+            {restrictedPackages.length} restricted
+            <span aria-hidden="true" className="mx-2 text-slate-600">·</span>
+            {protectedPackages.length} protected
           </p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">
             ADB & Shizuku commands
@@ -235,7 +254,7 @@ export function CommandsView({
           </button>
           <button
             type="button"
-            onClick={() => downloadApkPromptPdf(mode, games, restrictedPackages)}
+            onClick={() => downloadApkPromptPdf(mode, games, restrictedPackages, protectedPackages)}
             className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white/[0.07] px-4 py-2.5 text-sm font-medium text-slate-100 hover:bg-white/[0.12] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FileText className="w-4 h-4" />
@@ -244,7 +263,7 @@ export function CommandsView({
         </div>
       </section>
 
-      {/* Toolbar: Auto Watcher vs Apply vs Revert + PC ADB vs On-device Shizuku */}
+      {/* Toolbar: Auto Watcher vs Apply vs Revert (Mobile on-device Shizuku / Termux only) */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="inline-flex flex-wrap rounded-xl bg-[#13171D] border border-white/[0.08] p-1">
           <button
@@ -274,27 +293,6 @@ export function CommandsView({
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Deactivate & Restore
-          </button>
-        </div>
-
-        <div className="inline-flex rounded-xl bg-[#13171D] border border-white/[0.08] p-1">
-          <button
-            type="button"
-            onClick={() => setPrefixAdb(true)}
-            className={`min-h-[38px] rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-              prefixAdb ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            PC (adb shell)
-          </button>
-          <button
-            type="button"
-            onClick={() => setPrefixAdb(false)}
-            className={`min-h-[38px] rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-              !prefixAdb ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Shizuku / Termux
           </button>
         </div>
       </div>
@@ -458,31 +456,17 @@ export function CommandsView({
         )}
       </section>
 
-      {/* How to run on Redmi A2 */}
+      {/* How to run on Redmi A2 (Mobile-only via Shizuku) */}
       <section className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-6">
         <h3 className="text-base font-semibold text-white">
-          How to run on Redmi A2 (no root needed)
+          How to run on Redmi A2 (on-device, no root needed)
         </h3>
-        <div className="mt-4 grid grid-cols-1 gap-6 md:grid-cols-2 text-xs text-slate-400 leading-relaxed">
-          <div>
-            <p className="text-sm font-medium text-slate-100">Option A — From a computer (ADB)</p>
-            <ol className="mt-2 space-y-1.5 list-decimal list-inside">
-              <li>Open Settings → About phone → tap Build number 7 times.</li>
-              <li>Open Developer options and turn on USB debugging.</li>
-              <li>Connect via USB and run the copied commands inside platform-tools terminal.</li>
-              <li>Use Restore defaults whenever you want stock behavior back.</li>
-            </ol>
-          </div>
-          <div>
-            <p className="text-sm font-medium text-slate-100">Option B — Directly on phone (Shizuku)</p>
-            <ol className="mt-2 space-y-1.5 list-decimal list-inside">
-              <li>Enable Wireless debugging in Developer options over Wi-Fi.</li>
-              <li>Start Shizuku and pair it with the 6-digit Wireless debugging code.</li>
-              <li>Inside the A2 Tune APK, tap Connect Shizuku above (or paste commands into aShell).</li>
-              <li>System apps stay untouched because the script only targets third-party packages (<span className="font-mono text-slate-200">pm list packages -3</span>).</li>
-            </ol>
-          </div>
-        </div>
+        <ol className="mt-3 space-y-1.5 list-decimal list-inside text-xs text-slate-400 leading-relaxed">
+          <li>Open Settings → About phone → tap Build number 7 times, then enable Wireless debugging over Wi-Fi.</li>
+          <li>Start Shizuku and pair it with the 6-digit Wireless debugging code directly on your phone.</li>
+          <li>Inside the A2 Tune APK, tap Connect Shizuku above (or paste commands into aShell / Termux).</li>
+          <li>System apps stay untouched because the script only targets third-party packages (<span className="font-mono text-slate-200">pm list packages -3</span>).</li>
+        </ol>
       </section>
 
       {/* APK + Shizuku PDF Builder Card */}
@@ -500,7 +484,10 @@ export function CommandsView({
             <button
               type="button"
               onClick={() =>
-                copyText(buildClaudeApkPrompt(mode, games, restrictedPackages), 'claude-prompt')
+                copyText(
+                  buildClaudeApkPrompt(mode, games, restrictedPackages, protectedPackages),
+                  'claude-prompt',
+                )
               }
               className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.07] px-4 py-2 text-xs font-medium text-slate-100 hover:bg-white/[0.13] transition-colors whitespace-nowrap cursor-pointer"
             >
@@ -518,7 +505,7 @@ export function CommandsView({
             </button>
             <button
               type="button"
-              onClick={() => downloadApkPromptPdf(mode, games, restrictedPackages)}
+              onClick={() => downloadApkPromptPdf(mode, games, restrictedPackages, protectedPackages)}
               className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-emerald-400 transition-colors whitespace-nowrap cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5" />

@@ -1,8 +1,7 @@
-import { useState, type CSSProperties } from 'react';
+import { useState } from 'react';
 import { ArrowRight, Battery, BatteryCharging, Check, Clock, Copy, Play } from 'lucide-react';
 import { BoostModeId, GameEntry, RefreshTarget, TunerSettings } from '../types';
-import { DOWNSCALE_OPTIONS, MODE_ORDER, MODE_PROFILES, REDMI_A2_SPECS } from '../data/profiles';
-import { getPixelReductionPercent, getResolutionString } from '../utils/scriptBuilder';
+import { MODE_ORDER, MODE_PROFILES, REDMI_A2_SPECS } from '../data/profiles';
 import { useDeviceTelemetry } from '../utils/useDeviceTelemetry';
 import { AllocationRing } from './AllocationRing';
 import { FramePacingCanvas } from './FramePacingCanvas';
@@ -24,6 +23,7 @@ interface BoosterViewProps {
   onOpenApps: () => void;
   runningBgCount: number;
   restrictedBgCount: number;
+  protectedBgCount: number;
   onLaunchGame: () => void;
 }
 
@@ -50,6 +50,7 @@ export function BoosterView({
   onOpenApps,
   runningBgCount,
   restrictedBgCount,
+  protectedBgCount,
   onLaunchGame,
 }: BoosterViewProps) {
   const [liveFps, setLiveFps] = useState<number>(settings.refreshTarget);
@@ -59,7 +60,6 @@ export function BoosterView({
   const osPct = (profile.ramOsMb / totalRam) * 100;
   const bgPct = (profile.ramBgMb / totalRam) * 100;
   const gamePct = (profile.ramGameMb / totalRam) * 100;
-  const pixelSaved = getPixelReductionPercent(settings.downscaleFactor);
 
   return (
     <div className="space-y-8">
@@ -384,52 +384,6 @@ export function BoosterView({
                 The Redmi A2 LCD physically caps at 60 Hz. Choosing 45 Hz reduces frame drops in heavy games without overheating.
               </p>
             </div>
-
-            {/* Resolution Downscale */}
-            <div>
-              <div className="flex items-baseline justify-between gap-2">
-                <label htmlFor="downscale-range" className="text-xs font-medium text-slate-400">
-                  Render resolution scale
-                </label>
-                <span className="font-mono text-xs text-slate-200 tabular-nums">
-                  {settings.downscaleFactor.toFixed(2)}× · {getResolutionString(settings.downscaleFactor)}
-                </span>
-              </div>
-              <input
-                id="downscale-range"
-                type="range"
-                min={0.6}
-                max={1.0}
-                step={0.05}
-                value={settings.downscaleFactor}
-                onChange={(e) => onUpdateSettings({ downscaleFactor: parseFloat(e.target.value) })}
-                className="tune-slider mt-3"
-                style={{ '--slider-accent': profile.accentHex } as CSSProperties}
-              />
-              <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
-                <span>0.60× Ultra-Light</span>
-                <span className={pixelSaved > 0 ? profile.accentTextClass : 'text-slate-400'}>
-                  {pixelSaved > 0 ? `${pixelSaved}% fewer pixels for GPU` : 'Native 720p'}
-                </span>
-                <span>1.00× Native</span>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {DOWNSCALE_OPTIONS.map((preset) => (
-                  <button
-                    key={preset.factor}
-                    type="button"
-                    onClick={() => onUpdateSettings({ downscaleFactor: preset.factor })}
-                    className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-mono tabular-nums transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      Math.abs(settings.downscaleFactor - preset.factor) < 0.01
-                        ? 'bg-white/[0.14] text-white'
-                        : 'bg-white/[0.04] text-slate-400 hover:text-slate-200 hover:bg-white/[0.08]'
-                    }`}
-                  >
-                    {preset.factor.toFixed(2)}×
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
 
           {/* Live real rAF frame pacing preview */}
@@ -456,18 +410,18 @@ export function BoosterView({
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between py-4 pt-1">
             <div className="min-w-0">
               <p className="text-sm font-medium text-slate-100">
-                Game-time background restriction ({restrictedBgCount} selected · {runningBgCount} running)
+                Protected & background apps ({protectedBgCount} protected · {restrictedBgCount} restricted · {runningBgCount} running)
               </p>
               <p className="mt-0.5 text-xs text-slate-400">
-                Only non-system apps you mark are blocked from running in background while a game is open, and return to normal automatically when closed.
+                On game launch, non-system app cache is cleared and running background apps are closed — except system apps and any app you add to the Protected list.
               </p>
             </div>
             <button
               type="button"
               onClick={onOpenApps}
-              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.08] px-4 py-2 text-xs font-medium text-white hover:bg-white/[0.14] transition-colors whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 px-4 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
             >
-              Manage BG Apps
+              Protected & BG Apps
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -476,7 +430,7 @@ export function BoosterView({
             {
               key: 'autoBoostOnLaunch' as const,
               title: 'Auto-boost when opening added games',
-              desc: 'Automatically clears cache and shows the boost confirmation prompt on launch.',
+              desc: 'Shows the Vivo bottom capsule: A2 Tune activated -> Cache cleared -> Background apps closed -> auto-hide.',
             },
             {
               key: 'blockNotificationsDnd' as const,
@@ -523,6 +477,57 @@ export function BoosterView({
                   <span
                     className={`inline-block h-5 w-5 rounded-full bg-[#0B0D10] transition-transform duration-150 ${
                       enabled ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* In-game sidebar status display toggles */}
+      <section className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-6 space-y-4">
+        <div>
+          <h2 className="text-base font-semibold text-white">In-game sidebar display</h2>
+          <p className="mt-1 text-xs text-slate-400">
+            Choose which live readouts appear inside the side-pulling game booster.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {[
+            { key: 'showFps' as const, label: 'FPS counter', desc: 'Above CPU & GPU dials' },
+            { key: 'showRam' as const, label: 'Memory (RAM)', desc: 'Below dials & free bar' },
+            { key: 'showCpuTemp' as const, label: 'CPU temperature', desc: 'Small circle matching CPU' },
+            { key: 'showBatteryTemp' as const, label: 'Battery temperature', desc: 'Small circle below CPU temp' },
+            { key: 'showBatteryStatus' as const, label: 'Battery %', desc: 'Percent & charging status' },
+            { key: 'showClock' as const, label: 'Current time', desc: 'Clock inside sidebar header' },
+          ].map((item) => {
+            const enabled = settings[item.key] ?? true;
+            return (
+              <div
+                key={item.key}
+                className="flex items-center justify-between gap-3 rounded-xl bg-[#0B0D10] border border-white/[0.07] px-3.5 py-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-100 truncate">{item.label}</p>
+                  <p className="text-[11px] text-slate-400 truncate">{item.desc}</p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enabled}
+                  aria-label={`Show ${item.label}`}
+                  onClick={() => onUpdateSettings({ [item.key]: !enabled })}
+                  className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    enabled ? '' : 'bg-white/[0.14]'
+                  }`}
+                  style={enabled ? { backgroundColor: profile.accentHex } : undefined}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full bg-[#0B0D10] transition-transform duration-150 ${
+                      enabled ? 'translate-x-5' : 'translate-x-1'
                     }`}
                   />
                 </button>

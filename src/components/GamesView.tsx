@@ -30,6 +30,7 @@ export function GamesView({
   const [selectedMode, setSelectedMode] = useState<BoostModeId>('balanced');
   const [downscaleFactor, setDownscaleFactor] = useState(0.75);
   const [targetFps, setTargetFps] = useState<RefreshTarget>(60);
+  const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('landscape');
   const [formError, setFormError] = useState('');
 
   const handleSubmit = (e: FormEvent) => {
@@ -52,6 +53,7 @@ export function GamesView({
       selectedMode,
       downscaleFactor,
       targetFps,
+      orientation,
       notes: 'Custom profile saved locally for Redmi A2.',
     });
     setName('');
@@ -186,6 +188,20 @@ export function GamesView({
                 <option value={60} className="bg-[#0B0D10]">60 Hz (Panel max)</option>
               </select>
             </div>
+            <div>
+              <label htmlFor="game-orientation-select" className="block text-xs font-medium text-slate-400">
+                Screen layout
+              </label>
+              <select
+                id="game-orientation-select"
+                value={orientation}
+                onChange={(e) => setOrientation(e.target.value as 'portrait' | 'landscape')}
+                className="mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
+              >
+                <option value="landscape" className="bg-[#0B0D10]">Landscape (e.g. Free Fire)</option>
+                <option value="portrait" className="bg-[#0B0D10]">Portrait (e.g. Clash Royale)</option>
+              </select>
+            </div>
           </div>
 
           {formError && (
@@ -289,9 +305,23 @@ export function GamesView({
               </div>
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3.5 text-xs">
-                <span className="font-mono text-slate-400 tabular-nums">
-                  {game.downscaleFactor.toFixed(2)}× ({getResolutionString(game.downscaleFactor)}) · {game.targetFps} Hz
-                </span>
+                <div className="flex flex-wrap items-center gap-2 font-mono text-slate-400 tabular-nums">
+                  <span>
+                    {game.downscaleFactor.toFixed(2)}× ({getResolutionString(game.downscaleFactor)}) · {game.targetFps} Hz
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateGame(game.id, {
+                        orientation: (game.orientation ?? 'landscape') === 'landscape' ? 'portrait' : 'landscape',
+                      })
+                    }
+                    className="rounded-md bg-white/[0.06] border border-white/[0.1] px-2 py-0.5 text-[10px] font-sans font-medium text-sky-300 hover:bg-white/[0.12] cursor-pointer"
+                    title="Tap to switch sidebar layout between Landscape and Portrait"
+                  >
+                    {(game.orientation ?? 'landscape') === 'landscape' ? 'Landscape' : 'Portrait'}
+                  </button>
+                </div>
                 <div className="flex items-center gap-3 shrink-0">
                   <button
                     type="button"

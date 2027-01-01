@@ -49,6 +49,7 @@ export interface GameEntry {
   selectedMode: BoostModeId;
   downscaleFactor: number;
   targetFps: RefreshTarget;
+  orientation?: 'portrait' | 'landscape';
   notes: string;
 }
 
@@ -60,6 +61,7 @@ export interface BackgroundAppEntry {
   ramMb: number;
   running: boolean;
   restrictDuringGame: boolean;
+  protectedFromCleanup: boolean;
 }
 
 export interface TunerSettings {
@@ -70,6 +72,12 @@ export interface TunerSettings {
   disableRamExtension: boolean;
   downscaleFactor: number;
   refreshTarget: RefreshTarget;
+  showFps: boolean;
+  showRam: boolean;
+  showCpuTemp: boolean;
+  showBatteryTemp: boolean;
+  showBatteryStatus: boolean;
+  showClock: boolean;
 }
 
 export interface CommandItem {

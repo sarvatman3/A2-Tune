@@ -10,6 +10,8 @@ import { CommandsView } from './components/CommandsView';
 import { ResearchView } from './components/ResearchView';
 import { VivoGameOverlay } from './components/VivoGameOverlay';
 import {
+  clearNonSystemCacheViaShizuku,
+  closeBackgroundAppsViaShizuku,
   DetectedThirdPartyApp,
   isNativeAndroid,
   runShizukuCommand,
@@ -38,6 +40,25 @@ function getDefaultSettings(mode: BoostModeId): TunerSettings {
     disableRamExtension: p.disableRamExtension,
     downscaleFactor: p.defaultScale,
     refreshTarget: p.refreshTarget,
+    showFps: true,
+    showRam: true,
+    showCpuTemp: true,
+    showBatteryTemp: true,
+    showBatteryStatus: true,
+    showClock: true,
+  };
+}
+
+function preserveUserPrefs(prev: TunerSettings): Partial<TunerSettings> {
+  return {
+    autoBoostOnLaunch: prev.autoBoostOnLaunch,
+    blockNotificationsDnd: prev.blockNotificationsDnd,
+    showFps: prev.showFps,
+    showRam: prev.showRam,
+    showCpuTemp: prev.showCpuTemp,
+    showBatteryTemp: prev.showBatteryTemp,
+    showBatteryStatus: prev.showBatteryStatus,
+    showClock: prev.showClock,
   };
 }
 
@@ -56,6 +77,7 @@ function loadPersistedState(): PersistedState {
           ? parsed.bgApps.map((a) => ({
               ...a,
               restrictDuringGame: Boolean(a.restrictDuringGame),
+              protectedFromCleanup: Boolean(a.protectedFromCleanup),
             }))
           : INITIAL_BACKGROUND_APPS;
       const activeGameId =
@@ -101,6 +123,8 @@ export default function App() {
   const [copiedQuick, setCopiedQuick] = useState(false);
   const [launchedGameId, setLaunchedGameId] = useState<string | null>(null);
   const [exitNotice, setExitNotice] = useState<string | null>(null);
+  const [launchClosedAppNames, setLaunchClosedAppNames] = useState<string[]>([]);
+  const [preLaunchRunningIds, setPreLaunchRunningIds] = useState<string[]>([]);
 
   const activeGame = useMemo(
     () => games.find((g) => g.id === activeGameId) ?? games[0] ?? null,
@@ -119,8 +143,16 @@ export default function App() {
     [bgApps],
   );
 
+  const protectedPackages = useMemo(
+    () => bgApps.filter((a) => a.protectedFromCleanup).map((a) => a.packageName),
+    [bgApps],
+  );
+
   const restrictedPackages = useMemo(
-    () => bgApps.filter((a) => a.restrictDuringGame).map((a) => a.packageName),
+    () =>
+      bgApps
+        .filter((a) => a.restrictDuringGame && !a.protectedFromCleanup)
+        .map((a) => a.packageName),
     [bgApps],
   );
 
@@ -136,11 +168,27 @@ export default function App() {
       void syncNativeBoosterConfig({
         libraryPackages: games.map((g) => g.packageName),
         restrictedPackages,
+        protectedPackages,
         mode,
         settings,
       });
     }
-  }, [mode, activeGameId, games, bgApps, settings, restrictedPackages]);
+  }, [mode, activeGameId, games, bgApps, settings, restrictedPackages, protectedPackages]);
+
+  const handleToggleProtected = (id: string) => {
+    setBgApps((prev) =>
+      prev.map((a) => {
+        if (a.id !== id) return a;
+        const nextProtected = !a.protectedFromCleanup;
+        return {
+          ...a,
+          protectedFromCleanup: nextProtected,
+          restrictDuringGame: nextProtected ? false : a.restrictDuringGame,
+          running: nextProtected ? true : a.running,
+        };
+      }),
+    );
+  };
 
   const handleToggleRestrictDuringGame = (id: string) => {
     setBgApps((prev) =>
@@ -150,6 +198,7 @@ export default function App() {
         return {
           ...a,
           restrictDuringGame: nextRestrict,
+          protectedFromCleanup: nextRestrict ? false : a.protectedFromCleanup,
           // If booster is currently active inside a game, apply restriction live
           running: boosterActive ? !nextRestrict : a.running,
         };
@@ -227,6 +276,7 @@ export default function App() {
             ramMb: 85,
             running: d.running,
             restrictDuringGame: false,
+            protectedFromCleanup: false,
           });
         }
       }
@@ -239,8 +289,7 @@ export default function App() {
     const nextSettings = getDefaultSettings(nextMode);
     setSettings((prev) => ({
       ...nextSettings,
-      autoBoostOnLaunch: prev.autoBoostOnLaunch,
-      blockNotificationsDnd: prev.blockNotificationsDnd,
+      ...preserveUserPrefs(prev),
     }));
     if (activeGame) {
       setGames((prev) =>
@@ -260,8 +309,7 @@ export default function App() {
       setMode(chosen.selectedMode);
       setSettings((prev) => ({
         ...getDefaultSettings(chosen.selectedMode),
-        autoBoostOnLaunch: prev.autoBoostOnLaunch,
-        blockNotificationsDnd: prev.blockNotificationsDnd,
+        ...preserveUserPrefs(prev),
         downscaleFactor: chosen.downscaleFactor,
         refreshTarget: chosen.targetFps,
       }));
@@ -273,8 +321,7 @@ export default function App() {
     setMode(game.selectedMode);
     setSettings((prev) => ({
       ...getDefaultSettings(game.selectedMode),
-      autoBoostOnLaunch: prev.autoBoostOnLaunch,
-      blockNotificationsDnd: prev.blockNotificationsDnd,
+      ...preserveUserPrefs(prev),
       downscaleFactor: game.downscaleFactor,
       refreshTarget: game.targetFps,
     }));
@@ -290,28 +337,57 @@ export default function App() {
     setMode(target.selectedMode);
     setSettings((prev) => ({
       ...getDefaultSettings(target.selectedMode),
-      autoBoostOnLaunch: prev.autoBoostOnLaunch,
-      blockNotificationsDnd: prev.blockNotificationsDnd,
+      ...preserveUserPrefs(prev),
       downscaleFactor: target.downscaleFactor,
       refreshTarget: target.targetFps,
     }));
-    // Automatically restrict only the specific non-system apps marked for game-time restriction
-    setBgApps((prev) =>
-      prev.map((a) => (a.restrictDuringGame ? { ...a, running: false } : a)),
+    // Snapshot running non-system apps to close (excluding active game and protected apps)
+    const appsToClose = bgApps.filter(
+      (a) =>
+        a.running &&
+        !a.protectedFromCleanup &&
+        a.packageName !== target.packageName,
     );
-    if (isNativeAndroid() && settings.blockNotificationsDnd) {
-      void setDoNotDisturbViaShizuku(true);
+    setPreLaunchRunningIds(appsToClose.map((a) => a.id));
+    setLaunchClosedAppNames(appsToClose.map((a) => a.name));
+
+    // Close all running unprotected non-system background apps (e.g. Instagram), keeping protected apps running
+    setBgApps((prev) =>
+      prev.map((a) => {
+        if (a.protectedFromCleanup || a.packageName === target.packageName) {
+          return a;
+        }
+        return { ...a, running: false };
+      }),
+    );
+    if (isNativeAndroid()) {
+      if (settings.blockNotificationsDnd) {
+        void setDoNotDisturbViaShizuku(true);
+      }
+      if (settings.autoBoostOnLaunch) {
+        void clearNonSystemCacheViaShizuku(target.packageName, protectedPackages);
+        void closeBackgroundAppsViaShizuku(target.packageName, protectedPackages);
+      }
     }
     setLaunchedGameId(target.id);
   };
 
   const handleCloseGame = () => {
     const closedName = launchedGame?.name ?? 'Game';
-    const restoredCount = bgApps.filter((a) => a.restrictDuringGame).length;
-    // Deactivate booster & return restricted non-system apps back to normal working
+    const restoreIds = new Set(preLaunchRunningIds);
+    const restoredCount = bgApps.filter(
+      (a) => a.restrictDuringGame && !a.protectedFromCleanup,
+    ).length;
+    // Deactivate booster & return restricted/closed non-system apps back to normal working
     setLaunchedGameId(null);
+    setPreLaunchRunningIds([]);
+    setLaunchClosedAppNames([]);
     setBgApps((prev) =>
-      prev.map((a) => (a.restrictDuringGame ? { ...a, running: true } : a)),
+      prev.map((a) =>
+        (a.restrictDuringGame && !a.protectedFromCleanup) || restoreIds.has(a.id)
+          ? { ...a, running: true }
+          : a,
+      ),
     );
     if (isNativeAndroid() && settings.blockNotificationsDnd) {
       void setDoNotDisturbViaShizuku(false);
@@ -350,8 +426,7 @@ export default function App() {
       setMode(patch.selectedMode);
       setSettings((prev) => ({
         ...getDefaultSettings(patch.selectedMode!),
-        autoBoostOnLaunch: prev.autoBoostOnLaunch,
-        blockNotificationsDnd: prev.blockNotificationsDnd,
+        ...preserveUserPrefs(prev),
         downscaleFactor: patch.downscaleFactor ?? prev.downscaleFactor,
         refreshTarget: patch.targetFps ?? prev.refreshTarget,
       }));
@@ -379,7 +454,14 @@ export default function App() {
 
   const handleCopyQuickScript = async () => {
     const profile = MODE_PROFILES[mode];
-    const commands = buildApplyCommands(mode, activeGame, settings, true, restrictedPackages);
+    const commands = buildApplyCommands(
+      mode,
+      activeGame,
+      settings,
+      true,
+      restrictedPackages,
+      protectedPackages,
+    );
     const script = formatShellScript(
       `${profile.label} Mode (${activeGame?.name ?? 'Redmi A2'})`,
       commands,
@@ -490,6 +572,7 @@ export default function App() {
             }}
             runningBgCount={runningBgCount}
             restrictedBgCount={restrictedPackages.length}
+            protectedBgCount={protectedPackages.length}
             onLaunchGame={() => handleLaunchGame()}
           />
         )}
@@ -510,7 +593,9 @@ export default function App() {
           <BackgroundAppsView
             apps={bgApps}
             activeGameName={launchedGame?.name ?? null}
+            activeGamePackage={launchedGame?.packageName ?? activeGame?.packageName ?? 'com.dts.freefireth'}
             onToggleRestrictDuringGame={handleToggleRestrictDuringGame}
+            onToggleProtected={handleToggleProtected}
             onStopApp={handleStopBgApp}
             onStopMultiple={handleStopMultipleBgApps}
             onRestoreApp={handleRestoreBgApp}
@@ -526,6 +611,7 @@ export default function App() {
             activeGame={activeGame}
             games={games}
             restrictedPackages={restrictedPackages}
+            protectedPackages={protectedPackages}
             settings={settings}
           />
         )}
@@ -580,7 +666,9 @@ export default function App() {
           mode={mode}
           settings={settings}
           bgApps={bgApps}
+          launchClosedAppNames={launchClosedAppNames}
           onToggleRestrictDuringGame={handleToggleRestrictDuringGame}
+          onToggleProtected={handleToggleProtected}
           onStopBgApp={handleStopBgApp}
           onStopMultipleBgApps={handleStopMultipleBgApps}
           onOpenAppsManager={() => {

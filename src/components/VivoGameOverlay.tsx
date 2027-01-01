@@ -4,15 +4,14 @@ import {
   BatteryCharging,
   Bell,
   BellOff,
-  Check,
   ChevronDown,
   ChevronUp,
   Clock,
-  Copy,
   Cpu,
   Flame,
   Gauge,
   Layers,
+  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
@@ -20,8 +19,11 @@ import {
 } from 'lucide-react';
 import { BackgroundAppEntry, BoostModeId, GameEntry, RefreshTarget, TunerSettings } from '../types';
 import { MODE_ORDER, MODE_PROFILES } from '../data/profiles';
-import { buildApplyCommands, formatShellScript, getResolutionString } from '../utils/scriptBuilder';
-import { isNativeAndroid, setDoNotDisturbViaShizuku } from '../utils/shizukuBridge';
+import {
+  clearNonSystemCacheViaShizuku,
+  isNativeAndroid,
+  setDoNotDisturbViaShizuku,
+} from '../utils/shizukuBridge';
 import { useDeviceTelemetry } from '../utils/useDeviceTelemetry';
 
 interface VivoGameOverlayProps {
@@ -29,7 +31,9 @@ interface VivoGameOverlayProps {
   mode: BoostModeId;
   settings: TunerSettings;
   bgApps: BackgroundAppEntry[];
+  launchClosedAppNames: string[];
   onToggleRestrictDuringGame: (id: string) => void;
+  onToggleProtected: (id: string) => void;
   onStopBgApp: (id: string) => void;
   onStopMultipleBgApps: (ids: string[]) => void;
   onOpenAppsManager: () => void;
@@ -38,16 +42,93 @@ interface VivoGameOverlayProps {
   onClose: () => void;
 }
 
-const SIDEBAR_WIDTH = 332;
+const PORTRAIT_SIDEBAR_WIDTH = 292;
+const LANDSCAPE_SIDEBAR_WIDTH = 292;
 const REFRESH_CHOICES: RefreshTarget[] = [30, 45, 60];
-const SCALE_CHOICES = [0.6, 0.7, 0.85, 1.0];
+
+interface VivoCircularDialProps {
+  label: string;
+  percent: number;
+  color: string;
+  size?: number;
+}
+
+function VivoCircularDial({ label, percent, color, size = 68 }: VivoCircularDialProps) {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const strokeWidth = 5.5;
+  const radius = (size - strokeWidth) / 2;
+  const innerRadius = radius - 6.5;
+  const center = size / 2;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - clamped / 100);
+
+  return (
+    <div className="flex flex-col items-center justify-center">
+      <div className="relative" style={{ width: size, height: size }}>
+        <svg
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          className="block -rotate-90"
+          aria-label={`${label} usage ${clamped} percent`}
+        >
+          {/* Outer track */}
+          <circle
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="none"
+            stroke="rgba(255,255,255,0.09)"
+            strokeWidth={strokeWidth}
+          />
+          {/* Inner tachometer tick ring */}
+          <circle
+            cx={center}
+            cy={center}
+            r={innerRadius}
+            fill="rgba(255,255,255,0.02)"
+            stroke="rgba(255,255,255,0.16)"
+            strokeWidth={1.25}
+            strokeDasharray="2 3.5"
+          />
+          {/* Glowing active load arc */}
+          <circle
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="none"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+            style={{
+              transition: 'stroke-dashoffset 320ms cubic-bezier(0.16, 1, 0.3, 1), stroke 220ms ease',
+              filter: `drop-shadow(0 0 4px ${color}80)`,
+            }}
+          />
+        </svg>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-none">
+          <span className="font-mono text-[13px] font-bold tabular-nums text-white">
+            {clamped}%
+          </span>
+          <span className="mt-0.5 text-[8.5px] font-semibold uppercase tracking-wider text-slate-400">
+            {label}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function VivoGameOverlay({
   game,
   mode,
   settings,
   bgApps,
+  launchClosedAppNames,
   onToggleRestrictDuringGame,
+  onToggleProtected,
   onStopBgApp,
   onStopMultipleBgApps,
   onOpenAppsManager,
@@ -61,19 +142,23 @@ export function VivoGameOverlay({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [bgDrawerOpen, setBgDrawerOpen] = useState(false);
   const [dragOffset, setDragOffset] = useState<number | null>(null);
-  const [hintVisible, setHintVisible] = useState(false);
   const [bonusRamMb, setBonusRamMb] = useState(0);
-  const [boostBanner, setBoostBanner] = useState<{
+
+  const isLandscape = (game.orientation ?? 'landscape') === 'landscape';
+  const sidebarWidth = isLandscape ? LANDSCAPE_SIDEBAR_WIDTH : PORTRAIT_SIDEBAR_WIDTH;
+  const [capsuleState, setCapsuleState] = useState<{
+    key: number;
     title: string;
     detail: string;
+    stageIndex?: number;
+    totalStages?: number;
+    accentColor?: string;
+    exiting: boolean;
   } | null>(null);
-  const [copiedScript, setCopiedScript] = useState(false);
   const [liveFps, setLiveFps] = useState<number>(settings.refreshTarget);
-  const [tapCount, setTapCount] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const bannerTimerRef = useRef<number | null>(null);
-  const hintTimerRef = useRef<number | null>(null);
+  const capsuleTimersRef = useRef<number[]>([]);
 
   const dragStateRef = useRef<{
     active: boolean;
@@ -89,40 +174,114 @@ export function VivoGameOverlay({
     moved: false,
   });
 
-  const showPrompt = useCallback((title: string, detail: string) => {
-    if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
-    setBoostBanner({ title, detail });
-    bannerTimerRef.current = window.setTimeout(() => {
-      setBoostBanner(null);
-    }, 3400);
+  const clearCapsuleTimers = useCallback(() => {
+    capsuleTimersRef.current.forEach((id) => window.clearTimeout(id));
+    capsuleTimersRef.current = [];
   }, []);
 
-  // Auto-boost immediately when a library game opens
+  const showPrompt = useCallback(
+    (title: string, detail: string, accentColor?: string) => {
+      clearCapsuleTimers();
+      setCapsuleState({
+        key: Date.now(),
+        title,
+        detail,
+        accentColor,
+        exiting: false,
+      });
+      const exitTimer = window.setTimeout(() => {
+        setCapsuleState((prev) => (prev ? { ...prev, exiting: true } : null));
+      }, 2400);
+      const hideTimer = window.setTimeout(() => {
+        setCapsuleState(null);
+      }, 2720);
+      capsuleTimersRef.current = [exitTimer, hideTimer];
+    },
+    [clearCapsuleTimers],
+  );
+
+  // Staged Vivo Ultra Game Mode top capsule on launch:
+  // Stage 1: A2 Tune activated
+  // Stage 2: Non-system apps cache cleared
+  // Stage 3: Running background apps closed (skipping protected & system apps) -> Auto-hide
   useEffect(() => {
     const initialProfile = MODE_PROFILES[mode];
-    const restrictedCount = bgApps.filter((a) => a.restrictDuringGame).length;
-    const restrictNote =
-      restrictedCount > 0
-        ? `${restrictedCount} selected app(s) restricted`
-        : 'All apps normal';
+    const protectedCount = bgApps.filter((a) => a.protectedFromCleanup).length;
+    const closedCount = launchClosedAppNames.length;
+    const sampleNames =
+      closedCount === 0
+        ? 'No extra apps open'
+        : closedCount <= 2
+          ? `Closed ${launchClosedAppNames.join(', ')}`
+          : `Closed ${launchClosedAppNames.slice(0, 2).join(', ')} +${closedCount - 2} more`;
+    const protectedSuffix = protectedCount > 0 ? ` · ${protectedCount} protected kept` : '';
     const dndSuffix = settings.blockNotificationsDnd ? ' · DND ON' : '';
+
+    clearCapsuleTimers();
+
     if (settings.autoBoostOnLaunch) {
-      showPrompt(
-        `${game.name} boosted · Active`,
-        `Cleared ${initialProfile.cacheClearedMb} MB cache · ${restrictNote}${dndSuffix}`,
-      );
+      // Stage 1 (0–1.5s): A2 Tune activated
+      setCapsuleState({
+        key: 1,
+        title: 'A2 Tune activated',
+        detail: `${game.name} · ${initialProfile.label} Mode${dndSuffix}`,
+        stageIndex: 0,
+        totalStages: 3,
+        accentColor: initialProfile.accentHex,
+        exiting: false,
+      });
+
+      // Stage 2 (1.5–3.2s): Non-system cache memory cleared
+      const t2 = window.setTimeout(() => {
+        setCapsuleState({
+          key: 2,
+          title: 'All apps cache memory cleared',
+          detail: `Freed ~${initialProfile.cacheClearedMb} MB · Non-system only${protectedCount > 0 ? ` · ${protectedCount} protected skipped` : ''}`,
+          stageIndex: 1,
+          totalStages: 3,
+          accentColor: '#38BDF8',
+          exiting: false,
+        });
+      }, 1500);
+
+      // Stage 3 (3.2–4.9s): Running background apps closed
+      const t3 = window.setTimeout(() => {
+        setCapsuleState({
+          key: 3,
+          title:
+            closedCount > 0
+              ? `Closed ${closedCount} background app${closedCount === 1 ? '' : 's'}`
+              : 'Background apps checked',
+          detail: `${sampleNames}${protectedSuffix}`,
+          stageIndex: 2,
+          totalStages: 3,
+          accentColor: '#10B981',
+          exiting: false,
+        });
+      }, 3200);
+
+      // Slide up & auto-hide so gameplay stays completely unobstructed
+      const tExit = window.setTimeout(() => {
+        setCapsuleState((prev) => (prev ? { ...prev, exiting: true } : null));
+      }, 4900);
+
+      const tHide = window.setTimeout(() => {
+        setCapsuleState(null);
+      }, 5250);
+
+      capsuleTimersRef.current = [t2, t3, tExit, tHide];
     } else {
       showPrompt(
-        `${game.name} · Booster active`,
-        `${initialProfile.label} Mode · ${restrictNote}${dndSuffix}`,
+        'A2 Tune activated',
+        `${game.name} · ${initialProfile.label} Mode${dndSuffix}`,
+        initialProfile.accentHex,
       );
     }
 
     return () => {
-      if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
-      if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
+      clearCapsuleTimers();
     };
-    // Only run once on game launch
+    // Only run once per game launch
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [game.id]);
 
@@ -270,7 +429,7 @@ export function VivoGameOverlay({
     const delta = e.clientX - d.startX;
     if (delta > 6) d.moved = true;
     d.currentX = e.clientX;
-    const clamped = Math.max(0, Math.min(SIDEBAR_WIDTH, delta));
+    const clamped = Math.max(0, Math.min(sidebarWidth, delta));
     setDragOffset(clamped);
   };
 
@@ -283,12 +442,6 @@ export function VivoGameOverlay({
 
     if (delta >= 42) {
       setSidebarOpen(true);
-      setHintVisible(false);
-    } else if (!d.moved) {
-      // User tapped rather than dragged — show brief left-to-right drag guidance
-      if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
-      setHintVisible(true);
-      hintTimerRef.current = window.setTimeout(() => setHintVisible(false), 1800);
     }
   };
 
@@ -312,8 +465,8 @@ export function VivoGameOverlay({
     const delta = e.clientX - d.startX;
     if (delta < -6) d.moved = true;
     d.currentX = e.clientX;
-    const clamped = Math.max(-SIDEBAR_WIDTH, Math.min(0, delta));
-    setDragOffset(SIDEBAR_WIDTH + clamped);
+    const clamped = Math.max(-sidebarWidth, Math.min(0, delta));
+    setDragOffset(sidebarWidth + clamped);
   };
 
   const handleSidebarPointerUp = () => {
@@ -329,19 +482,23 @@ export function VivoGameOverlay({
 
   const handleStageTap = () => {
     if (sidebarOpen) {
-      // Tapping anywhere on the screen hides the sideway Vivo window
       setSidebarOpen(false);
-      return;
     }
-    setTapCount((c) => c + 1);
   };
 
   const handleClearCache = () => {
+    const protectedPkgs = bgApps
+      .filter((a) => a.protectedFromCleanup)
+      .map((a) => a.packageName);
+    if (isNativeAndroid()) {
+      void clearNonSystemCacheViaShizuku(game.packageName, protectedPkgs);
+    }
     const extra = mode === 'monster' ? 64 : mode === 'balanced' ? 48 : 32;
     setBonusRamMb(extra);
     showPrompt(
-      'Cache cleared',
-      `Reclaimed ${profile.cacheClearedMb + extra} MB · System apps untouched`,
+      'Non-system cache cleared',
+      `Freed ~${profile.cacheClearedMb + extra} MB · ${protectedPkgs.length} protected & system skipped`,
+      '#38BDF8',
     );
   };
 
@@ -374,38 +531,426 @@ export function VivoGameOverlay({
     );
   };
 
-  const handleCopySidebarScript = async () => {
-    const restrictedPkgs = bgApps
-      .filter((a) => a.restrictDuringGame)
-      .map((a) => a.packageName);
-    const commands = buildApplyCommands(mode, game, settings, true, restrictedPkgs);
-    const script = formatShellScript(`${profile.label} Mode (${game.name})`, commands, true);
-    try {
-      await navigator.clipboard.writeText(script);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = script;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
-    setCopiedScript(true);
-    window.setTimeout(() => setCopiedScript(false), 1800);
-  };
-
   const runningBgApps = bgApps.filter((a) => a.running);
+  const stoppableRunningBgApps = runningBgApps.filter((a) => !a.protectedFromCleanup);
   const stoppedBgRamMb = bgApps.filter((a) => !a.running).reduce((sum, a) => sum + a.ramMb, 0);
   const effectiveRamFree = Math.min(1480, profile.ramGameMb + bonusRamMb + Math.round(stoppedBgRamMb * 0.45));
   const ramFreePercent = Math.round((effectiveRamFree / 2048) * 100);
 
-  // Compute drawer X transform: hidden (-100%), open (0), or actively dragged
+  // Compute drawer X transform: hidden (-105%), open (0), or actively dragged
   const drawerTranslate =
     dragOffset !== null
-      ? `translateX(${dragOffset - SIDEBAR_WIDTH}px)`
+      ? `translateX(${dragOffset - sidebarWidth}px)`
       : sidebarOpen
         ? 'translateX(0px)'
-        : 'translateX(-105%)';
+        : 'translateX(-108%)';
+
+  const bgAppsSection = (
+    <div className="rounded-xl bg-[#090C11]/90 border border-white/[0.08] p-2 space-y-1.5">
+      <div className="flex items-center justify-between gap-2 px-1">
+        <p className="text-[11px] font-semibold text-white">
+          Background apps ({runningBgApps.length} running)
+        </p>
+        <div className="flex items-center gap-2">
+          {stoppableRunningBgApps.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const ids = stoppableRunningBgApps.map((a) => a.id);
+                onStopMultipleBgApps(ids);
+                showPrompt(
+                  `Closed ${ids.length} background app(s)`,
+                  'System & protected apps kept running',
+                  '#10B981',
+                );
+              }}
+              className="text-[10px] font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
+            >
+              Close all
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenAppsManager}
+            className="text-[10px] font-medium text-sky-300 hover:text-sky-200 cursor-pointer"
+          >
+            Manage →
+          </button>
+        </div>
+      </div>
+
+      {bgApps.length === 0 ? (
+        <p className="py-2 text-center text-[11px] text-slate-400">
+          No non-system apps listed.
+        </p>
+      ) : (
+        <div className={`${isLandscape ? 'max-h-28' : 'max-h-40'} overflow-y-auto divide-y divide-white/[0.05] pr-1`}>
+          {bgApps.map((app) => (
+            <div
+              key={app.id}
+              className="flex items-center justify-between gap-1.5 py-1.5 px-1"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-slate-200 truncate">
+                  {app.name}
+                </p>
+                <p className="font-mono text-[9.5px] text-slate-400 tabular-nums">
+                  {app.protectedFromCleanup
+                    ? 'Protected'
+                    : app.running
+                      ? 'Running'
+                      : 'Closed'}{' '}
+                  · {app.ramMb}M
+                </p>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleProtected(app.id);
+                    showPrompt(
+                      !app.protectedFromCleanup
+                        ? `${app.name} protected`
+                        : `${app.name} protection removed`,
+                      !app.protectedFromCleanup
+                        ? 'Skipped by cache clear & auto-close'
+                        : 'Will be cleared & closed on launch',
+                      !app.protectedFromCleanup ? '#10B981' : '#38BDF8',
+                    );
+                  }}
+                  aria-label={
+                    app.protectedFromCleanup
+                      ? `Unprotect ${app.name}`
+                      : `Protect ${app.name}`
+                  }
+                  className={`min-h-[24px] inline-flex items-center justify-center rounded-md px-1.5 text-[10px] font-semibold transition-colors cursor-pointer border ${
+                    app.protectedFromCleanup
+                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                      : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-emerald-300'
+                  }`}
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                </button>
+                {!app.protectedFromCleanup && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleRestrictDuringGame(app.id);
+                      showPrompt(
+                        !app.restrictDuringGame
+                          ? `${app.name} restricted in game`
+                          : `${app.name} returned to normal`,
+                        !app.restrictDuringGame
+                          ? 'Blocked while gaming · Returns to normal on exit'
+                          : 'Allowed in background',
+                      );
+                    }}
+                    className={`min-h-[24px] rounded-md px-1.5 text-[10px] font-semibold transition-colors cursor-pointer border ${
+                      app.restrictDuringGame
+                        ? 'bg-sky-500/20 border-sky-500/50 text-sky-300'
+                        : 'bg-white/[0.05] border-white/[0.1] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {app.restrictDuringGame ? 'Locked' : 'Lock'}
+                  </button>
+                )}
+                {app.running && !app.protectedFromCleanup && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onStopBgApp(app.id);
+                      showPrompt(
+                        `${app.name} closed`,
+                        `Freed ~${app.ramMb} MB · Protected apps kept`,
+                      );
+                    }}
+                    aria-label={`Stop ${app.name}`}
+                    className="min-h-[24px] inline-flex items-center justify-center rounded-md bg-white/[0.06] px-1.5 text-[10px] text-slate-300 hover:bg-emerald-500 hover:text-[#0B0D10] transition-colors cursor-pointer"
+                  >
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const showFps = settings.showFps ?? true;
+  const showRam = settings.showRam ?? true;
+  const showCpuTemp = settings.showCpuTemp ?? true;
+  const showBatteryTemp = settings.showBatteryTemp ?? true;
+  const showBatteryStatus = settings.showBatteryStatus ?? true;
+  const showClock = settings.showClock ?? true;
+  const showAnyTemp = showCpuTemp || showBatteryTemp;
+
+  const cpuDialColor = mode === 'monster' ? '#10B981' : '#38BDF8';
+  const gpuDialColor = mode === 'monster' ? '#38BDF8' : '#3B82F6';
+  const batTempColor = mode === 'monster' ? '#38BDF8' : '#10B981';
+  const cpuTempC = mode === 'monster' ? 47 : mode === 'balanced' ? 41 : 37;
+  const batteryTempC = mode === 'monster' ? 38 : mode === 'balanced' ? 35 : 33;
+  const dialSize = isLandscape ? 62 : 64;
+
+  const telemetryCard = (
+    <div className="rounded-lg bg-[#090C11]/95 border border-white/[0.12] p-2.5 space-y-2">
+      <div className="flex flex-col items-center gap-1.5">
+        {/* FPS centered above & midway between CPU and GPU dials */}
+        {showFps && (
+          <div className="inline-flex items-center gap-1.5 rounded-md bg-white/[0.04] border border-white/[0.12] px-3 py-1">
+            <span className="text-[9px] text-slate-400 uppercase tracking-wider font-medium leading-none">
+              FPS
+            </span>
+            <span className="font-mono text-[13px] font-bold tabular-nums text-white leading-none">
+              {liveFps}
+            </span>
+          </div>
+        )}
+
+        {/* CPU dial | optional small CPU° & BAT° circles | GPU dial */}
+        <div
+          className={`grid gap-2 items-center w-full ${
+            showAnyTemp ? 'grid-cols-[1fr_auto_1fr]' : 'grid-cols-2'
+          }`}
+        >
+          <div className="flex items-center justify-center rounded-lg bg-white/[0.025] border border-white/[0.07] py-1.5">
+            <VivoCircularDial
+              label="CPU"
+              percent={profile.cpuPercent}
+              color={cpuDialColor}
+              size={dialSize}
+            />
+          </div>
+
+          {/* Stacked small temperature circles (between CPU & GPU, and between FPS & RAM) */}
+          {showAnyTemp && (
+            <div className="flex flex-col items-center justify-center gap-1.5 shrink-0">
+              {showCpuTemp && (
+                <div
+                  className="flex h-[38px] w-[38px] flex-col items-center justify-center rounded-full border leading-none"
+                  style={{
+                    borderColor: `${cpuDialColor}AA`,
+                    backgroundColor: `${cpuDialColor}18`,
+                    boxShadow: `0 0 8px ${cpuDialColor}26`,
+                  }}
+                  aria-label={`CPU temperature ${cpuTempC} degrees Celsius`}
+                >
+                  <span className="font-mono text-[10.5px] font-bold tabular-nums text-white">
+                    {cpuTempC}°
+                  </span>
+                  <span
+                    className="mt-0.5 text-[6.5px] font-semibold uppercase tracking-wider"
+                    style={{ color: cpuDialColor }}
+                  >
+                    CPU
+                  </span>
+                </div>
+              )}
+              {showBatteryTemp && (
+                <div
+                  className="flex h-[38px] w-[38px] flex-col items-center justify-center rounded-full border leading-none"
+                  style={{
+                    borderColor: `${batTempColor}AA`,
+                    backgroundColor: `${batTempColor}18`,
+                    boxShadow: `0 0 8px ${batTempColor}26`,
+                  }}
+                  aria-label={`Battery temperature ${batteryTempC} degrees Celsius`}
+                >
+                  <span className="font-mono text-[10.5px] font-bold tabular-nums text-white">
+                    {batteryTempC}°
+                  </span>
+                  <span
+                    className="mt-0.5 text-[6.5px] font-semibold uppercase tracking-wider"
+                    style={{ color: batTempColor }}
+                  >
+                    BAT
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-center rounded-lg bg-white/[0.025] border border-white/[0.07] py-1.5">
+            <VivoCircularDial
+              label="GPU"
+              percent={profile.gpuPercent}
+              color={gpuDialColor}
+              size={dialSize}
+            />
+          </div>
+        </div>
+
+        {/* RAM centered below & midway between CPU and GPU dials */}
+        {showRam && (
+          <div className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/[0.08] border border-emerald-500/35 px-3 py-1">
+            <span className="text-[9px] text-slate-300 uppercase tracking-wider font-medium leading-none">
+              RAM
+            </span>
+            <span className="font-mono text-[12px] font-bold tabular-nums text-emerald-400 leading-none">
+              {effectiveRamFree} MB
+            </span>
+          </div>
+        )}
+      </div>
+
+      {showRam && (
+        <div className="space-y-1 pt-0.5 border-t border-white/[0.07]">
+          <div className="flex items-center justify-between text-[9.5px] text-slate-400">
+            <span>Helio G36 · {profile.cpuClockEst}</span>
+            <span className="font-mono tabular-nums text-emerald-400">
+              Free {ramFreePercent}%
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-sm bg-white/[0.08]">
+            <div
+              className="h-full rounded-sm bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-300"
+              style={{ width: `${ramFreePercent}%` }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const modeTiles = (
+    <div className="grid grid-cols-3 gap-1.5">
+      {MODE_ORDER.map((id) => {
+        const m = MODE_PROFILES[id];
+        const active = id === mode;
+        const Icon = id === 'monster' ? Flame : id === 'balanced' ? Gauge : Cpu;
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => handleModeSwitchInSidebar(id)}
+            className={`flex flex-col items-center justify-center gap-1 rounded-lg border ${
+              isLandscape ? 'py-2 px-1' : 'py-2.5 px-1.5'
+            } text-center transition-all cursor-pointer ${
+              active
+                ? `bg-[#14202D] ${m.accentBorderClass} text-white shadow-[0_0_12px_rgba(16,185,129,0.14)]`
+                : 'bg-[#0C1219] border-white/[0.11] text-slate-400 hover:bg-[#121A24] hover:text-slate-200'
+            }`}
+          >
+            <div
+              className="flex h-7 w-7 items-center justify-center rounded-md border"
+              style={{
+                backgroundColor: active ? `${m.accentHex}24` : 'rgba(255,255,255,0.04)',
+                borderColor: active ? `${m.accentHex}66` : 'rgba(255,255,255,0.08)',
+                color: active ? m.accentHex : '#94A3B8',
+              }}
+            >
+              <Icon className="w-3.5 h-3.5" />
+            </div>
+            <span className="text-[11px] font-semibold leading-none">{m.label}</span>
+            <span className="font-mono text-[9.5px] tabular-nums opacity-80 leading-none">
+              {m.cpuPercent}%
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  // Authentic Vivo Boxy Grid Quick Tool Tiles (strictly no call reject, screenshot, recorder, pip drawer, animation toggle)
+  const quickToolTiles = (
+    <div className="grid grid-cols-3 gap-1.5">
+      <button
+        type="button"
+        onClick={handleClearCache}
+        className="flex flex-col items-center justify-center gap-1.5 rounded-lg bg-[#0E1820] border border-emerald-500/35 hover:border-emerald-400/70 py-2.5 px-1 text-center transition-colors cursor-pointer"
+      >
+        <div className="flex h-8 w-8 items-center justify-center rounded-md bg-emerald-500/20 border border-emerald-400/30 text-emerald-400">
+          <Trash2 className="w-4 h-4" />
+        </div>
+        <span className="text-[10px] font-semibold text-white leading-tight">Clear Cache</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={handleToggleDndInSidebar}
+        aria-pressed={settings.blockNotificationsDnd}
+        className={`flex flex-col items-center justify-center gap-1.5 rounded-lg border py-2.5 px-1 text-center transition-colors cursor-pointer ${
+          settings.blockNotificationsDnd
+            ? 'bg-sky-500/18 border-sky-400/60 text-sky-200'
+            : 'bg-[#0C1219] border-white/[0.11] text-slate-300 hover:border-white/[0.22]'
+        }`}
+      >
+        <div
+          className={`flex h-8 w-8 items-center justify-center rounded-md border ${
+            settings.blockNotificationsDnd
+              ? 'bg-sky-500/25 border-sky-400/40 text-sky-300'
+              : 'bg-white/[0.05] border-white/[0.08] text-slate-300'
+          }`}
+        >
+          {settings.blockNotificationsDnd ? (
+            <BellOff className="w-4 h-4" />
+          ) : (
+            <Bell className="w-4 h-4" />
+          )}
+        </div>
+        <span className="text-[10px] font-semibold leading-tight">
+          {settings.blockNotificationsDnd ? 'DND On' : 'DND Off'}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setBgDrawerOpen((prev) => !prev)}
+        aria-expanded={bgDrawerOpen}
+        className={`flex flex-col items-center justify-center gap-1.5 rounded-lg border py-2.5 px-1 text-center transition-colors cursor-pointer ${
+          bgDrawerOpen
+            ? 'bg-blue-500/20 border-blue-400/60 text-blue-200'
+            : 'bg-[#0C1219] border-white/[0.11] text-slate-300 hover:border-white/[0.22]'
+        }`}
+      >
+        <div
+          className={`flex h-8 w-8 items-center justify-center rounded-md border ${
+            bgDrawerOpen
+              ? 'bg-blue-500/25 border-blue-400/40 text-blue-300'
+              : 'bg-white/[0.05] border-white/[0.08] text-slate-300'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+        </div>
+        <span className="text-[10px] font-semibold leading-tight inline-flex items-center gap-0.5">
+          BG ({runningBgApps.length})
+          {bgDrawerOpen ? <ChevronUp className="w-2.5 h-2.5" /> : <ChevronDown className="w-2.5 h-2.5" />}
+        </span>
+      </button>
+    </div>
+  );
+
+  // Render scale stays hidden at default per user request — only Refresh Cap boxes shown
+  const refreshControls = (
+    <div className="rounded-lg bg-[#090C11]/90 border border-white/[0.1] p-2">
+      <div className="flex items-center justify-between text-[10px] text-slate-400 mb-1.5">
+        <span className="uppercase tracking-wider font-medium">Refresh cap</span>
+        <span className="font-mono tabular-nums text-sky-300 font-semibold">
+          {settings.refreshTarget} Hz
+        </span>
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        {REFRESH_CHOICES.map((hz) => {
+          const active = settings.refreshTarget === hz;
+          return (
+            <button
+              key={hz}
+              type="button"
+              onClick={() => handleRefreshSwitchInSidebar(hz)}
+              className={`min-h-[34px] rounded-md border font-mono text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
+                active
+                  ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                  : 'bg-[#0E141C] border-white/[0.09] text-slate-400 hover:border-white/[0.2] hover:text-slate-200'
+              }`}
+            >
+              {hz} Hz
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 
   return (
     <div
@@ -424,90 +969,111 @@ export function VivoGameOverlay({
           className="block h-full w-full"
           aria-label="Active game viewport"
         />
-
-        {/* Minimal corner HUD inside game */}
-        <div className="pointer-events-none absolute top-4 left-6 right-4 flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-white/90 truncate">{game.name}</p>
-            <p className="font-mono text-[11px] text-slate-400 tabular-nums">
-              {profile.label} · {liveFps} FPS · {getResolutionString(settings.downscaleFactor)}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClose();
-            }}
-            className="pointer-events-auto min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.08] backdrop-blur-md border border-white/[0.1] px-3.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/[0.16] transition-colors cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-            Exit Game
-          </button>
-        </div>
-
-        {/* Bottom centered gesture instruction */}
-        <div className="pointer-events-none absolute bottom-5 inset-x-0 flex justify-center px-4">
-          <p className="rounded-full bg-[#10131A]/80 backdrop-blur-md border border-white/[0.08] px-4 py-1.5 text-xs text-slate-300">
-            {sidebarOpen
-              ? 'Tap anywhere on the screen to hide sidebar'
-              : `Drag right from the left edge to open Vivo Game Sidebar${tapCount > 0 ? ` · ${tapCount} touch test` : ''}`}
-          </p>
-        </div>
       </div>
 
-      {/* Vivo Auto-Boost Launch / Status Prompt */}
-      {boostBanner && (
+      {/* Vivo Ultra Game Mode Staged Bottom Capsule (Single compact pill, always shown at bottom edge, auto-hides) */}
+      {capsuleState && (
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed top-16 left-1/2 z-50 -translate-x-1/2 w-[calc(100%-2rem)] max-w-md"
+          className={`pointer-events-none fixed bottom-6 left-1/2 z-50 w-fit max-w-[min(calc(100%-2rem),360px)] ${
+            capsuleState.exiting ? 'vivo-capsule-exit' : 'vivo-capsule-enter'
+          }`}
         >
           <div
-            className="flex items-center gap-3 rounded-2xl bg-[#111620]/95 backdrop-blur-xl border px-4 py-3 shadow-2xl"
-            style={{ borderColor: `${profile.accentHex}66` }}
+            className="relative overflow-hidden flex items-center gap-2.5 rounded-full bg-[#0B1017]/92 backdrop-blur-xl border px-3.5 py-2 shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
+            style={{ borderColor: `${capsuleState.accentColor ?? profile.accentHex}70` }}
           >
             <div
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
-              style={{ backgroundColor: `${profile.accentHex}22`, color: profile.accentHex }}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+              style={{
+                backgroundColor: `${capsuleState.accentColor ?? profile.accentHex}24`,
+                color: capsuleState.accentColor ?? profile.accentHex,
+              }}
             >
-              <Sparkles className="w-4 h-4" />
+              {capsuleState.stageIndex === 1 ? (
+                <Trash2 className="w-3.5 h-3.5" />
+              ) : capsuleState.stageIndex === 2 ? (
+                <Layers className="w-3.5 h-3.5" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
             </div>
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-white truncate">{boostBanner.title}</p>
-              <p className="text-xs text-slate-300 truncate">{boostBanner.detail}</p>
+
+            <div key={capsuleState.key} className="min-w-0 pr-1 vivo-stage-swap">
+              <p className="text-[12.5px] font-semibold text-white leading-tight truncate">
+                {capsuleState.title}
+              </p>
+              <p className="text-[10.5px] text-slate-300 leading-tight truncate mt-0.5">
+                {capsuleState.detail}
+              </p>
             </div>
+
+            {capsuleState.totalStages && capsuleState.stageIndex !== undefined && (
+              <div
+                className="flex items-center gap-1 shrink-0 pl-1"
+                aria-label={`Stage ${capsuleState.stageIndex + 1} of ${capsuleState.totalStages}`}
+              >
+                {Array.from({ length: capsuleState.totalStages }).map((_, i) => (
+                  <span
+                    key={i}
+                    className="h-1.5 w-1.5 rounded-full transition-all duration-200"
+                    style={{
+                      backgroundColor:
+                        i <= capsuleState.stageIndex!
+                          ? capsuleState.accentColor ?? profile.accentHex
+                          : 'rgba(255,255,255,0.2)',
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+
+            {/* Thin bottom stage progress bar */}
+            {capsuleState.totalStages && capsuleState.stageIndex !== undefined && (
+              <div className="absolute bottom-0 inset-x-4 h-[2px] bg-white/[0.08] overflow-hidden rounded-full">
+                <div
+                  className="h-full transition-all duration-300 rounded-full"
+                  style={{
+                    width: `${((capsuleState.stageIndex + 1) / capsuleState.totalStages) * 100}%`,
+                    backgroundColor: capsuleState.accentColor ?? profile.accentHex,
+                  }}
+                />
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Left-Edge Drag Trigger Strip (opens ONLY on left-to-right drag) */}
+      {/* Orientation-Aware Vivo Curved Side-Hide Handle (Upper-left edge — avoids Free Fire joystick) */}
       {!sidebarOpen && (
         <div
           onPointerDown={handleEdgePointerDown}
           onPointerMove={handleEdgePointerMove}
           onPointerUp={handleEdgePointerUp}
           onPointerCancel={handleEdgePointerUp}
-          aria-label="Drag right from left edge to open Vivo game sidebar"
-          className="fixed left-0 top-0 bottom-0 z-40 w-9 flex items-center justify-start touch-none cursor-ew-resize"
+          aria-label="Pull right from side handle to open Vivo game sidebar"
+          style={{ top: isLandscape ? '22%' : '26%' }}
+          className="fixed left-0 z-40 h-20 w-9 flex items-center justify-start touch-none cursor-ew-resize"
         >
           <div
-            className="ml-0.5 h-24 w-1.5 rounded-full transition-all duration-150"
-            style={{
-              backgroundColor: profile.accentHex,
-              opacity: dragOffset !== null ? 0.95 : 0.7,
-            }}
-          />
-          {hintVisible && (
-            <div className="ml-3 rounded-xl bg-[#111620]/95 border border-white/15 px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap shadow-lg">
-              Drag right →
-            </div>
-          )}
+            className={`flex items-center justify-center rounded-r-full bg-[#121923]/82 backdrop-blur-md border-y border-r border-white/[0.22] shadow-[2px_0_14px_rgba(0,0,0,0.45)] transition-all duration-150 ${
+              isLandscape ? 'h-12 w-2.5' : 'h-16 w-2.5'
+            }`}
+          >
+            <span
+              className="w-[3px] rounded-full transition-all"
+              style={{
+                height: isLandscape ? '22px' : '32px',
+                backgroundColor: profile.accentHex,
+                opacity: dragOffset !== null ? 1 : 0.9,
+              }}
+            />
+          </div>
         </div>
       )}
 
-      {/* Vivo-Style Sideway Accessible Window */}
+      {/* Vivo Ultra Game Mode Side-Pulling Panel (Snug height, Quick Tools directly below CPU/GPU dials) */}
       <aside
         aria-label="Vivo style game booster sidebar"
         onClick={(e) => e.stopPropagation()}
@@ -516,394 +1082,95 @@ export function VivoGameOverlay({
         onPointerUp={handleSidebarPointerUp}
         onPointerCancel={handleSidebarPointerUp}
         style={{
-          width: `${SIDEBAR_WIDTH}px`,
+          width: `${sidebarWidth}px`,
           transform: drawerTranslate,
           transition:
             dragOffset !== null
               ? 'none'
               : 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1)',
         }}
-        className="fixed left-0 sm:left-3 top-2 bottom-2 z-50 max-w-[86vw] overflow-y-auto rounded-r-2xl sm:rounded-2xl bg-[#10141C]/95 backdrop-blur-2xl border border-white/[0.12] p-4 shadow-2xl flex flex-col justify-between gap-4 touch-pan-y"
+        className={`fixed left-0 sm:left-2.5 top-1/2 -translate-y-1/2 z-50 overflow-y-auto max-h-[calc(100vh-1.5rem)] rounded-r-2xl sm:rounded-2xl bg-[#0D131B]/95 backdrop-blur-2xl border border-white/[0.14] shadow-[0_18px_48px_rgba(0,0,0,0.68)] touch-pan-y ${
+          isLandscape ? 'max-w-[92vw] p-3' : 'max-w-[85vw] p-3'
+        }`}
       >
-        <div className="space-y-4">
-          {/* Sidebar Header */}
-          <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] pb-3">
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                Ultra Game Sidebar
-              </p>
-              <h2 className="mt-0.5 text-base font-bold text-white truncate">
-                {game.name}
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(false)}
-              aria-label="Hide sidebar"
-              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Vivo Multi-Turbo FPS / CPU / GPU / RAM Telemetry Bars */}
-          <div className="rounded-xl bg-[#090B10]/90 border border-white/[0.07] p-3 space-y-2.5">
-            <div className="grid grid-cols-4 gap-1.5 text-center">
-              <div>
-                <span className="text-[10px] text-slate-400 block">FPS</span>
-                <span className="font-mono text-base font-bold tabular-nums text-white">
-                  {liveFps}
-                </span>
+        <div className="space-y-2.5">
+          {/* Compact Vivo Header with Live Time & Battery % */}
+          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-black text-[#0B0D10]"
+                style={{ backgroundColor: profile.accentHex }}
+              >
+                A2
               </div>
-              <div>
-                <span className="text-[10px] text-slate-400 block">CPU</span>
-                <span className={`font-mono text-base font-bold tabular-nums ${profile.accentTextClass}`}>
-                  {profile.cpuPercent}%
-                </span>
-              </div>
-              <div>
-                <span className="text-[10px] text-slate-400 block">GPU</span>
-                <span className={`font-mono text-base font-bold tabular-nums ${profile.accentTextClass}`}>
-                  {profile.gpuPercent}%
-                </span>
-              </div>
-              <div>
-                <span className="text-[10px] text-slate-400 block">RAM</span>
-                <span className="font-mono text-base font-bold tabular-nums text-emerald-400">
-                  {effectiveRamFree}M
-                </span>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-white truncate leading-tight">
+                  {game.name}
+                </h2>
+                <p className="text-[10px] text-slate-400 truncate leading-tight">
+                  Game Sidebar · {isLandscape ? 'Landscape' : 'Portrait'}
+                </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 border-t border-white/[0.06] pt-2 text-[11px]">
-              <div className="flex items-center justify-between gap-1.5 rounded-lg bg-white/[0.03] px-2.5 py-1.5">
-                <span className="inline-flex items-center gap-1 text-slate-400">
-                  <Clock className="w-3 h-3 text-sky-400" />
-                  Time
-                </span>
-                <span className="font-mono font-semibold text-white tabular-nums">
-                  {telemetry.timeLabel}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-1.5 rounded-lg bg-white/[0.03] px-2.5 py-1.5">
-                <span className="inline-flex items-center gap-1 text-slate-400">
-                  {telemetry.batteryCharging ? (
-                    <BatteryCharging className="w-3 h-3 text-emerald-400" />
-                  ) : (
-                    <Battery className="w-3 h-3 text-emerald-400" />
-                  )}
-                  Battery
-                </span>
-                <span className="font-mono font-semibold text-emerald-400 tabular-nums">
-                  {telemetry.batteryPercent !== null
-                    ? `${telemetry.batteryPercent}%${telemetry.batteryCharging ? '+' : ''}`
-                    : '--%'}
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-1.5 pt-1">
-              <div className="flex items-center justify-between text-[10px] text-slate-400">
-                <span>Helio G36 & PowerVR load</span>
-                <span className="font-mono tabular-nums">{profile.cpuClockEst}</span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                <div
-                  className="h-full rounded-full transition-all duration-300"
-                  style={{ width: `${profile.cpuPercent}%`, backgroundColor: profile.accentHex }}
-                />
-              </div>
-              <div className="flex items-center justify-between text-[10px] text-slate-400">
-                <span>2 GB LPDDR4X available</span>
-                <span className="font-mono tabular-nums">{ramFreePercent}%</span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                <div
-                  className="h-full rounded-full bg-emerald-400 transition-all duration-300"
-                  style={{ width: `${ramFreePercent}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Separate Manual Background Apps Option (Non-system apps only) */}
-          <div className="rounded-xl bg-[#090B10]/90 border border-white/[0.07]">
-            <button
-              type="button"
-              onClick={() => setBgDrawerOpen((prev) => !prev)}
-              className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left cursor-pointer"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Layers className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-white truncate">
-                    Background apps ({runningBgApps.length} running)
-                  </p>
-                  <p className="text-[10px] text-slate-400 truncate">
-                    Non-system only · System apps protected
-                  </p>
-                </div>
-              </div>
-              {bgDrawerOpen ? (
-                <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
-              )}
-            </button>
-
-            {bgDrawerOpen && (
-              <div className="border-t border-white/[0.07] p-2.5 space-y-2">
-                {runningBgApps.length === 0 ? (
-                  <p className="py-2 text-center text-[11px] text-slate-400">
-                    All listed non-system apps stopped.
-                  </p>
-                ) : (
-                  <div className="max-h-40 overflow-y-auto divide-y divide-white/[0.05] pr-1">
-                    {bgApps.map((app) => (
-                      <div
-                        key={app.id}
-                        className="flex items-center justify-between gap-2 py-1.5"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs font-medium text-slate-200 truncate">
-                            {app.name}
-                          </p>
-                          <p className="font-mono text-[10px] text-slate-400 tabular-nums">
-                            {app.running ? 'Normal' : 'Restricted'} · {app.ramMb} MB
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onToggleRestrictDuringGame(app.id);
-                              showPrompt(
-                                !app.restrictDuringGame
-                                  ? `${app.name} restricted in game`
-                                  : `${app.name} returned to normal`,
-                                !app.restrictDuringGame
-                                  ? 'Blocked while gaming · Returns to normal on exit'
-                                  : 'Allowed in background',
-                              );
-                            }}
-                            className={`min-h-[26px] rounded-md px-2 text-[10px] font-semibold transition-colors cursor-pointer border ${
-                              app.restrictDuringGame
-                                ? 'bg-sky-500/20 border-sky-500/50 text-sky-300'
-                                : 'bg-white/[0.05] border-white/[0.1] text-slate-400 hover:text-white'
-                            }`}
-                          >
-                            {app.restrictDuringGame ? 'Restricted' : 'Restrict'}
-                          </button>
-                          {app.running && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onStopBgApp(app.id);
-                                showPrompt(
-                                  `${app.name} stopped`,
-                                  `Freed ~${app.ramMb} MB · System apps untouched`,
-                                );
-                              }}
-                              aria-label={`Stop ${app.name}`}
-                              className="min-h-[26px] inline-flex items-center justify-center rounded-md bg-white/[0.06] px-2 text-[10px] text-slate-300 hover:bg-emerald-500 hover:text-[#0B0D10] transition-colors cursor-pointer"
-                            >
-                              <Square className="w-2.5 h-2.5 fill-current" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
-                  <span className="text-[10px] text-slate-400">
-                    Restores on Exit Game
-                  </span>
-                  {runningBgApps.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const ids = runningBgApps.map((a) => a.id);
-                        onStopMultipleBgApps(ids);
-                        showPrompt(
-                          `Stopped ${ids.length} non-system apps`,
-                          'System apps left untouched',
-                        );
-                      }}
-                      className="text-[10px] font-medium text-emerald-400 hover:text-emerald-300 cursor-pointer"
-                    >
-                      Stop all
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={onOpenAppsManager}
-                    className="ml-auto text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer"
-                  >
-                    Full list →
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Vivo-Style 3-Mode Selector (Normal / Balanced / Monster) */}
-          <div>
-            <p className="text-[11px] font-medium text-slate-400 mb-2">
-              Performance mode
-            </p>
-            <div className="grid grid-cols-3 gap-1.5">
-              {MODE_ORDER.map((id) => {
-                const m = MODE_PROFILES[id];
-                const active = id === mode;
-                const Icon = id === 'monster' ? Flame : id === 'balanced' ? Gauge : Cpu;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => handleModeSwitchInSidebar(id)}
-                    className={`flex flex-col items-center justify-center gap-1 rounded-xl border py-2.5 px-1.5 text-center transition-all cursor-pointer ${
-                      active
-                        ? `bg-[#1B222D] ${m.accentBorderClass} text-white`
-                        : 'bg-white/[0.03] border-white/[0.07] text-slate-400 hover:bg-white/[0.07] hover:text-slate-200'
-                    }`}
-                  >
-                    <Icon
-                      className="w-4 h-4"
-                      style={active ? { color: m.accentHex } : undefined}
-                    />
-                    <span className="text-xs font-semibold">{m.label}</span>
-                    <span className="font-mono text-[10px] tabular-nums opacity-80">
-                      {m.cpuPercent}%
+            <div className="flex items-center gap-1.5 shrink-0">
+              {(showClock || showBatteryStatus) && (
+                <div className="flex items-center gap-2 rounded-md bg-white/[0.06] border border-white/[0.1] px-2 py-1 text-[10px] font-mono tabular-nums">
+                  {showClock && (
+                    <span className="inline-flex items-center gap-1 text-slate-200">
+                      <Clock className="w-2.5 h-2.5 text-sky-400" />
+                      {telemetry.timeLabel}
                     </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Refresh Rate Switch */}
-          <div>
-            <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5">
-              <span>Refresh rate</span>
-              <span className="font-mono tabular-nums text-slate-300">{settings.refreshTarget} Hz</span>
-            </div>
-            <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#090B10] p-1">
-              {REFRESH_CHOICES.map((hz) => {
-                const active = settings.refreshTarget === hz;
-                return (
-                  <button
-                    key={hz}
-                    type="button"
-                    onClick={() => handleRefreshSwitchInSidebar(hz)}
-                    className={`min-h-[36px] rounded-lg font-mono text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#202734] text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {hz} Hz
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Render Scale Switch */}
-          <div>
-            <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5">
-              <span>Resolution scale</span>
-              <span className="font-mono tabular-nums text-slate-300">
-                {getResolutionString(settings.downscaleFactor)}
-              </span>
-            </div>
-            <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#090B10] p-1">
-              {SCALE_CHOICES.map((scale) => {
-                const active = Math.abs(settings.downscaleFactor - scale) < 0.01;
-                return (
-                  <button
-                    key={scale}
-                    type="button"
-                    onClick={() => onUpdateSettings({ downscaleFactor: scale })}
-                    className={`min-h-[34px] rounded-lg font-mono text-[11px] font-medium tabular-nums transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#202734] text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {scale.toFixed(2)}×
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        {/* Bottom Actions (DND Block/Unblock + Clear Cache + Copy ADB + Exit) */}
-        <div className="space-y-2 border-t border-white/[0.08] pt-3">
-          <button
-            type="button"
-            onClick={handleToggleDndInSidebar}
-            aria-pressed={settings.blockNotificationsDnd}
-            className={`min-h-[40px] w-full inline-flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
-              settings.blockNotificationsDnd
-                ? 'bg-sky-500/15 border-sky-500/45 text-sky-200'
-                : 'bg-white/[0.05] border-white/[0.08] text-slate-300 hover:bg-white/[0.09] hover:text-white'
-            }`}
-          >
-            <span className="inline-flex items-center gap-2">
-              {settings.blockNotificationsDnd ? (
-                <BellOff className="w-3.5 h-3.5 text-sky-400" />
-              ) : (
-                <Bell className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                  {showClock && showBatteryStatus && (
+                    <span className="text-slate-600">·</span>
+                  )}
+                  {showBatteryStatus && (
+                    <span className="inline-flex items-center gap-0.5 text-emerald-400 font-semibold">
+                      {telemetry.batteryCharging ? (
+                        <BatteryCharging className="w-3 h-3" />
+                      ) : (
+                        <Battery className="w-3 h-3" />
+                      )}
+                      {telemetry.batteryPercent !== null
+                        ? `${telemetry.batteryPercent}%`
+                        : '--%'}
+                    </span>
+                  )}
+                </div>
               )}
-              <span>
-                {settings.blockNotificationsDnd
-                  ? 'Notifications blocked (DND ON)'
-                  : 'Notifications normal (DND OFF)'}
-              </span>
-            </span>
-            <span className="font-mono text-[11px] font-semibold">
-              {settings.blockNotificationsDnd ? 'Unblock' : 'Block'}
-            </span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(false)}
+                aria-label="Hide sidebar"
+                className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-md bg-white/[0.06] border border-white/[0.1] text-slate-300 hover:bg-white/[0.14] hover:text-white transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
 
-          <button
-            type="button"
-            onClick={handleClearCache}
-            className="min-h-[42px] w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold text-[#0B0D10] transition-transform active:scale-[0.98] cursor-pointer"
-            style={{ backgroundColor: profile.accentHex }}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Clear cache & sweep RAM
-          </button>
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={handleCopySidebarScript}
-              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.07] px-3 text-xs font-medium text-slate-200 hover:bg-white/[0.12] transition-colors cursor-pointer"
-            >
-              {copiedScript ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  Copied
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  ADB Script
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[38px] inline-flex items-center justify-center rounded-xl bg-white/[0.05] px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
-            >
-              Exit Game
-            </button>
+          {/* Slim Single-Column Vivo Box Grid: Telemetry -> Performance Mode -> Quick Tools -> Refresh Cap */}
+          <div className="space-y-2">
+            {telemetryCard}
+            <div>
+              <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400 mb-1">
+                Performance mode
+              </p>
+              {modeTiles}
+            </div>
+            {quickToolTiles}
+            {bgDrawerOpen && bgAppsSection}
+            {refreshControls}
+            <div className="border-t border-white/[0.08] pt-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full min-h-[34px] inline-flex items-center justify-center rounded-lg bg-[#0E141C] border border-white/[0.11] px-3 text-[11px] font-medium text-slate-200 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
+              >
+                Exit Game
+              </button>
+            </div>
           </div>
         </div>
       </aside>

@@ -199,6 +199,10 @@ public class ShizukuBridgePlugin extends Plugin {
         if (restricted != null) {
             ed.putString(GameWatcherService.KEY_RESTRICTED_PACKAGES, sanitizePackageArray(restricted).toString());
         }
+        JSArray protectedApps = call.getArray("protectedPackages");
+        if (protectedApps != null) {
+            ed.putString(GameWatcherService.KEY_PROTECTED_PACKAGES, sanitizePackageArray(protectedApps).toString());
+        }
 
         String mode = call.getString("mode", "balanced");
         ed.putString(GameWatcherService.KEY_MODE, mode);
@@ -217,6 +221,13 @@ public class ShizukuBridgePlugin extends Plugin {
 
         Boolean blockDnd = call.getBoolean("blockNotificationsDnd", false);
         ed.putBoolean(GameWatcherService.KEY_BLOCK_DND, Boolean.TRUE.equals(blockDnd));
+
+        ed.putBoolean(GameWatcherService.KEY_SHOW_FPS, !Boolean.FALSE.equals(call.getBoolean("showFps", true)));
+        ed.putBoolean(GameWatcherService.KEY_SHOW_RAM, !Boolean.FALSE.equals(call.getBoolean("showRam", true)));
+        ed.putBoolean(GameWatcherService.KEY_SHOW_CPU_TEMP, !Boolean.FALSE.equals(call.getBoolean("showCpuTemp", true)));
+        ed.putBoolean(GameWatcherService.KEY_SHOW_BATTERY_TEMP, !Boolean.FALSE.equals(call.getBoolean("showBatteryTemp", true)));
+        ed.putBoolean(GameWatcherService.KEY_SHOW_BATTERY_STATUS, !Boolean.FALSE.equals(call.getBoolean("showBatteryStatus", true)));
+        ed.putBoolean(GameWatcherService.KEY_SHOW_CLOCK, !Boolean.FALSE.equals(call.getBoolean("showClock", true)));
 
         ed.apply();
 

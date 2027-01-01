@@ -127,6 +127,7 @@ export const INITIAL_BACKGROUND_APPS: BackgroundAppEntry[] = [
     ramMb: 142,
     running: true,
     restrictDuringGame: true,
+    protectedFromCleanup: false,
   },
   {
     id: 'wa',
@@ -136,6 +137,7 @@ export const INITIAL_BACKGROUND_APPS: BackgroundAppEntry[] = [
     ramMb: 118,
     running: true,
     restrictDuringGame: false,
+    protectedFromCleanup: true,
   },
   {
     id: 'fb',
@@ -145,6 +147,7 @@ export const INITIAL_BACKGROUND_APPS: BackgroundAppEntry[] = [
     ramMb: 164,
     running: true,
     restrictDuringGame: true,
+    protectedFromCleanup: false,
   },
   {
     id: 'snap',
@@ -154,6 +157,7 @@ export const INITIAL_BACKGROUND_APPS: BackgroundAppEntry[] = [
     ramMb: 126,
     running: true,
     restrictDuringGame: false,
+    protectedFromCleanup: false,
   },
   {
     id: 'tg',
@@ -163,6 +167,7 @@ export const INITIAL_BACKGROUND_APPS: BackgroundAppEntry[] = [
     ramMb: 84,
     running: true,
     restrictDuringGame: false,
+    protectedFromCleanup: false,
   },
   {
     id: 'x',
@@ -172,6 +177,7 @@ export const INITIAL_BACKGROUND_APPS: BackgroundAppEntry[] = [
     ramMb: 108,
     running: true,
     restrictDuringGame: false,
+    protectedFromCleanup: false,
   },
   {
     id: 'spotify',
@@ -181,6 +187,7 @@ export const INITIAL_BACKGROUND_APPS: BackgroundAppEntry[] = [
     ramMb: 92,
     running: true,
     restrictDuringGame: false,
+    protectedFromCleanup: false,
   },
   {
     id: 'truecaller',
@@ -190,6 +197,7 @@ export const INITIAL_BACKGROUND_APPS: BackgroundAppEntry[] = [
     ramMb: 78,
     running: true,
     restrictDuringGame: false,
+    protectedFromCleanup: false,
   },
   {
     id: 'amazon',
@@ -199,6 +207,7 @@ export const INITIAL_BACKGROUND_APPS: BackgroundAppEntry[] = [
     ramMb: 96,
     running: true,
     restrictDuringGame: false,
+    protectedFromCleanup: false,
   },
 ];
 
@@ -231,6 +240,7 @@ export const INITIAL_GAMES: GameEntry[] = [
     selectedMode: 'monster',
     downscaleFactor: 0.7,
     targetFps: 60,
+    orientation: 'landscape',
     notes: '0.70× scale cuts pixel load by 51% on PowerVR GE8320.',
   },
   {
@@ -242,6 +252,7 @@ export const INITIAL_GAMES: GameEntry[] = [
     selectedMode: 'monster',
     downscaleFactor: 0.65,
     targetFps: 45,
+    orientation: 'landscape',
     notes: 'Very tight on 2 GB RAM; kill background apps before launch.',
   },
   {
@@ -253,6 +264,7 @@ export const INITIAL_GAMES: GameEntry[] = [
     selectedMode: 'monster',
     downscaleFactor: 0.65,
     targetFps: 45,
+    orientation: 'landscape',
     notes: '45 FPS cap keeps Helio G36 frame pacing steadier than unlocked 60.',
   },
   {
@@ -264,6 +276,7 @@ export const INITIAL_GAMES: GameEntry[] = [
     selectedMode: 'balanced',
     downscaleFactor: 0.8,
     targetFps: 60,
+    orientation: 'landscape',
     notes: 'Balanced keeps thermals down across lighter community maps.',
   },
   {
@@ -275,6 +288,7 @@ export const INITIAL_GAMES: GameEntry[] = [
     selectedMode: 'normal',
     downscaleFactor: 1.0,
     targetFps: 60,
+    orientation: 'portrait',
     notes: 'Runs smoothly at full 720×1600 native resolution in Normal mode.',
   },
   {
@@ -286,6 +300,7 @@ export const INITIAL_GAMES: GameEntry[] = [
     selectedMode: 'balanced',
     downscaleFactor: 0.85,
     targetFps: 60,
+    orientation: 'landscape',
     notes: 'Disabling Memory Extension prevents chunk-loading stutters on eMMC.',
   },
 ];

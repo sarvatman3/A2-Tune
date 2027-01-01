@@ -24,12 +24,19 @@ interface ShizukuBridgeNativePlugin {
   syncConfig(options: {
     libraryPackages: string[];
     restrictedPackages: string[];
+    protectedPackages: string[];
     mode: BoostModeId;
     downscaleFactor: number;
     refreshTarget: number;
     forceGpuRendering: boolean;
     disableHwOverlays: boolean;
     blockNotificationsDnd: boolean;
+    showFps: boolean;
+    showRam: boolean;
+    showCpuTemp: boolean;
+    showBatteryTemp: boolean;
+    showBatteryStatus: boolean;
+    showClock: boolean;
   }): Promise<{ synced: boolean }>;
   setWatcherEnabled(options: { enabled: boolean }): Promise<{ watcherEnabled: boolean }>;
 }
@@ -72,6 +79,28 @@ export async function setDoNotDisturbViaShizuku(enabled: boolean): Promise<{ out
   return runShizukuCommand(cmd);
 }
 
+export async function clearNonSystemCacheViaShizuku(
+  activeGamePkg: string,
+  protectedPackages: string[],
+): Promise<{ output: string; ok: boolean }> {
+  const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages]
+    .filter((p) => /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(p))
+    .join(' ');
+  const cmd = `SKIP="${skipList}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; rm -rf "/sdcard/Android/data/$app/cache/"* 2>/dev/null; done`;
+  return runShizukuCommand(cmd);
+}
+
+export async function closeBackgroundAppsViaShizuku(
+  activeGamePkg: string,
+  protectedPackages: string[],
+): Promise<{ output: string; ok: boolean }> {
+  const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages]
+    .filter((p) => /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(p))
+    .join(' ');
+  const cmd = `SKIP="${skipList}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; done`;
+  return runShizukuCommand(cmd);
+}
+
 export async function listThirdPartyAppsViaShizuku(): Promise<DetectedThirdPartyApp[]> {
   if (!isNativeAndroid()) return [];
   const res = await ShizukuBridgeNative.listThirdPartyApps();
@@ -81,6 +110,7 @@ export async function listThirdPartyAppsViaShizuku(): Promise<DetectedThirdParty
 export async function syncNativeBoosterConfig(params: {
   libraryPackages: string[];
   restrictedPackages: string[];
+  protectedPackages: string[];
   mode: BoostModeId;
   settings: TunerSettings;
 }): Promise<boolean> {
@@ -88,12 +118,19 @@ export async function syncNativeBoosterConfig(params: {
   const res = await ShizukuBridgeNative.syncConfig({
     libraryPackages: params.libraryPackages,
     restrictedPackages: params.restrictedPackages,
+    protectedPackages: params.protectedPackages,
     mode: params.mode,
     downscaleFactor: params.settings.downscaleFactor,
     refreshTarget: params.settings.refreshTarget,
     forceGpuRendering: params.settings.forceGpuRendering,
     disableHwOverlays: params.settings.disableHwOverlays,
     blockNotificationsDnd: params.settings.blockNotificationsDnd,
+    showFps: params.settings.showFps,
+    showRam: params.settings.showRam,
+    showCpuTemp: params.settings.showCpuTemp,
+    showBatteryTemp: params.settings.showBatteryTemp,
+    showBatteryStatus: params.settings.showBatteryStatus,
+    showClock: params.settings.showClock,
   });
   return res.synced;
 }

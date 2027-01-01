@@ -10,11 +10,14 @@ export function buildClaudeApkPrompt(
   mode: BoostModeId,
   games: GameEntry[],
   restrictedPackages: string[],
+  protectedPackages: string[] = [],
 ): string {
   const profile = MODE_PROFILES[mode];
   const gameList = games.map((g) => `${g.name} (${g.packageName})`).join(', ');
   const restrictedList =
     restrictedPackages.length > 0 ? restrictedPackages.join(', ') : 'None selected yet';
+  const protectedList =
+    protectedPackages.length > 0 ? protectedPackages.join(', ') : 'None protected yet';
 
   return `Help me customize or verify the Android APK + Shizuku setup for my "A2 Tune" game booster (Green & Blue UI), tailored specifically for my Redmi A2 (2GB RAM, MediaTek Helio G36, PowerVR GE8320, 60Hz LCD, Android 12/13 Go Edition).
 
@@ -28,22 +31,28 @@ Current Configured Library & Profile:
 - Active default mode: ${profile.label} (${profile.cpuPercent}% CPU / ${profile.gpuPercent}% GPU target)
 - Library games: ${gameList}
 - Specific non-system apps marked "Restrict in game": ${restrictedList}
+- Protected apps (skipped by cache clear & background close): ${protectedList}
 
 Key Requirements (Keep Strictly Preserved):
 1. Project & Shizuku Bridge:
    - Package ID \`com.a2tune.booster\`, \`minSdk 24\`, \`dev.rikka.shizuku:api:13.1.5\` + \`provider:13.1.5\`.
    - Keep \`ShizukuBridgePlugin\` + \`GameWatcherService\` synced with \`npm run build && npx cap sync android\`.
 
-2. Automatic Game Lifecycle (Active only when library game is open):
+2. Automatic Game Lifecycle & 3-Stage Vivo Bottom Capsule:
    - Keep booster INACTIVE in normal standby.
    - Detect foreground library game launch/close every 2s via Shizuku.
-   - When a library game opens: activate chosen mode (Normal ~35%, Balanced ~50%, Monster ~90%), optionally turn Do Not Disturb ON to block notifications, restrict ONLY the user's selected non-system apps (\`pm list packages -3\`, never system apps), and show the Green & Blue Vivo-style boost prompt.
-   - When the game closes: deactivate booster, turn Do Not Disturb OFF to unblock notifications, and return ONLY those restricted non-system apps back to normal working.
+   - When a library game opens, show a compact bottom-center Vivo-style horizontal pill/capsule (with 3 progress dots + bottom progress bar) that transitions through 3 stages in the SAME capsule and then slides down to auto-hide:
+     1) "A2 Tune activated" (<Game> · <Mode> Mode)
+     2) "All apps cache memory cleared" (uses \`rm -rf "/sdcard/Android/data/$app/cache/"*\` on \`pm list packages -3\`, never \`pm clear\`, skipping system apps, active game, booster, and protected apps)
+     3) "Background apps closed" (force-stops running non-system background apps like Instagram via \`am force-stop\`, skipping system apps, active game, booster, and protected apps)
+   - Also optionally turn Do Not Disturb ON to block notifications, and restrict any selected non-system apps.
+   - When the game closes: deactivate booster, turn Do Not Disturb OFF to unblock notifications, and return restricted non-system apps back to normal working.
 
 3. Vivo-Style In-Game Sideway Sidebar Overlay:
    - Grant overlay permission on Android Go via Shizuku (\`cmd appops set com.a2tune.booster SYSTEM_ALERT_WINDOW allow\`).
-   - Sidebar stays hidden until dragged right from the left edge, and hides immediately when tapping anywhere outside.
-   - Shows Current FPS + CPU % + GPU % + Free RAM + Current Time + Battery %, Normal/Balanced/Monster switch, 30/45/60 Hz, DND notification block/unblock toggle, Clear Cache, and non-system Background Apps controls.
+   - Sidebar stays hidden until dragged right from the upper-left handle (clear of landscape joysticks), and hides immediately when tapping anywhere outside.
+   - Uses circular CPU & GPU radial dials alongside FPS, Free RAM, Current Time, and Battery %, with boxy grid tiles for Normal/Balanced/Monster modes, 30/45/60 Hz refresh cap, Clear Cache, DND notification block/unblock toggle, and non-system Background Apps controls with Protect toggles.
+   - Keep render downscale at each mode's default silently (no scale control slider shown inside the booster or sidebar).
    - Strictly exclude: call rejection, floating apps drawer, screenshot button, screen recorder, and screen animation scale modifiers.
 
 Since I do not have a PC, give me phone-only fixes or GitHub Actions workflow edits if anything needs tweaking.`;
@@ -53,6 +62,7 @@ export function downloadApkPromptPdf(
   mode: BoostModeId,
   games: GameEntry[],
   restrictedPackages: string[],
+  protectedPackages: string[] = [],
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -129,7 +139,7 @@ export function downloadApkPromptPdf(
   }
 
   addHeading('3. Optional Claude Prompt (If You Want Future Edits)');
-  const promptText = buildClaudeApkPrompt(mode, games, restrictedPackages);
+  const promptText = buildClaudeApkPrompt(mode, games, restrictedPackages, protectedPackages);
   addBody(promptText, true);
 
   const totalPages = doc.getNumberOfPages();

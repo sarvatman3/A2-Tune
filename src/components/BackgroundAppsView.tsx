@@ -1,7 +1,9 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Check, Copy, Lock, Plus, RefreshCw, RotateCcw, ShieldCheck, Square } from 'lucide-react';
+import { Check, Copy, Lock, Plus, RefreshCw, RotateCcw, Shield, ShieldCheck, Square } from 'lucide-react';
 import { BackgroundAppEntry } from '../types';
 import {
+  buildClearNonSystemCacheCommand,
+  buildCloseRunningBgExceptProtectedCommand,
   buildDetectRunningNonSystemCommand,
   buildRestoreSpecificAppsCommand,
   buildRestrictDuringGameCommand,
@@ -16,7 +18,9 @@ import {
 interface BackgroundAppsViewProps {
   apps: BackgroundAppEntry[];
   activeGameName: string | null;
+  activeGamePackage: string;
   onToggleRestrictDuringGame: (id: string) => void;
+  onToggleProtected: (id: string) => void;
   onStopApp: (id: string) => void;
   onStopMultiple: (ids: string[]) => void;
   onRestoreApp: (id: string) => void;
@@ -25,12 +29,14 @@ interface BackgroundAppsViewProps {
   onMergeDetectedApps: (detected: DetectedThirdPartyApp[]) => void;
 }
 
-type FilterKind = 'running' | 'restricted' | 'social' | 'stopped';
+type FilterKind = 'running' | 'protected' | 'restricted' | 'social' | 'stopped';
 
 export function BackgroundAppsView({
   apps,
   activeGameName,
+  activeGamePackage,
   onToggleRestrictDuringGame,
+  onToggleProtected,
   onStopApp,
   onStopMultiple,
   onRestoreApp,
@@ -39,12 +45,13 @@ export function BackgroundAppsView({
   onMergeDetectedApps,
 }: BackgroundAppsViewProps) {
   const [filter, setFilter] = useState<FilterKind>('running');
-  const [prefixAdb, setPrefixAdb] = useState(true);
+  const prefixAdb = false;
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [appName, setAppName] = useState('');
   const [pkgName, setPkgName] = useState('');
   const [category, setCategory] = useState<'social' | 'utility'>('social');
+  const [addMode, setAddMode] = useState<'protect' | 'restrict'>('protect');
   const [formError, setFormError] = useState('');
   const [scanning, setScanning] = useState(false);
   const [scanMessage, setScanMessage] = useState('');
@@ -65,8 +72,12 @@ export function BackgroundAppsView({
   };
 
   const runningApps = useMemo(() => apps.filter((a) => a.running), [apps]);
+  const protectedApps = useMemo(
+    () => apps.filter((a) => a.protectedFromCleanup),
+    [apps],
+  );
   const restrictedRuleApps = useMemo(
-    () => apps.filter((a) => a.restrictDuringGame),
+    () => apps.filter((a) => a.restrictDuringGame && !a.protectedFromCleanup),
     [apps],
   );
   const runningSocialApps = useMemo(
@@ -85,11 +96,17 @@ export function BackgroundAppsView({
   );
 
   const visibleApps = useMemo(() => {
+    if (filter === 'protected') return protectedApps;
     if (filter === 'restricted') return restrictedRuleApps;
     if (filter === 'social') return runningSocialApps;
     if (filter === 'stopped') return stoppedApps;
     return runningApps;
-  }, [filter, runningApps, restrictedRuleApps, runningSocialApps, stoppedApps]);
+  }, [filter, runningApps, protectedApps, restrictedRuleApps, runningSocialApps, stoppedApps]);
+
+  const protectedPackages = useMemo(
+    () => protectedApps.map((a) => a.packageName),
+    [protectedApps],
+  );
 
   const restrictedPackages = useMemo(
     () => restrictedRuleApps.map((a) => a.packageName),
@@ -104,6 +121,16 @@ export function BackgroundAppsView({
   const restoreOnCloseCommand = useMemo(
     () => buildRestoreSpecificAppsCommand(restrictedPackages, prefixAdb),
     [restrictedPackages, prefixAdb],
+  );
+
+  const clearCacheCommand = useMemo(
+    () => buildClearNonSystemCacheCommand(activeGamePackage, protectedPackages, prefixAdb),
+    [activeGamePackage, protectedPackages, prefixAdb],
+  );
+
+  const closeBgCommand = useMemo(
+    () => buildCloseRunningBgExceptProtectedCommand(activeGamePackage, protectedPackages, prefixAdb),
+    [activeGamePackage, protectedPackages, prefixAdb],
   );
 
   const detectCommand = useMemo(
@@ -144,13 +171,14 @@ export function BackgroundAppsView({
       category,
       ramMb: category === 'social' ? 120 : 85,
       running: true,
-      restrictDuringGame: true,
+      restrictDuringGame: addMode === 'restrict',
+      protectedFromCleanup: addMode === 'protect',
     });
     setAppName('');
     setPkgName('');
     setFormError('');
     setShowAdd(false);
-    setFilter('restricted');
+    setFilter(addMode === 'protect' ? 'protected' : 'restricted');
   };
 
   return (
@@ -166,10 +194,10 @@ export function BackgroundAppsView({
               : 'Booster inactive (apps running normally)'}
           </p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">
-            Background apps restriction
+            Background apps & protection
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-slate-400 leading-relaxed">
-            Choose specific non-system apps to block from running in the background while a library game is open. When the game closes, only those specific apps automatically return to normal working. System apps are never affected.
+            When a library game opens, A2 Tune clears non-system app caches and closes running background apps (like Instagram). Add important apps to <strong className="text-emerald-300 font-medium">Protected</strong> so they are never cleared or closed. System apps are always protected.
           </p>
         </div>
 
@@ -187,11 +215,26 @@ export function BackgroundAppsView({
           )}
           <button
             type="button"
-            onClick={() => onStopMultiple(runningSocialApps.map((a) => a.id))}
-            disabled={runningSocialApps.length === 0}
+            onClick={() =>
+              onStopMultiple(
+                runningSocialApps.filter((a) => !a.protectedFromCleanup).map((a) => a.id),
+              )
+            }
+            disabled={runningSocialApps.filter((a) => !a.protectedFromCleanup).length === 0}
             className="min-h-[42px] rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-sky-400 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Stop social now ({runningSocialApps.length})
+            Stop unprotected social ({runningSocialApps.filter((a) => !a.protectedFromCleanup).length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAddMode('protect');
+              setShowAdd(true);
+            }}
+            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            Protect app
           </button>
           <button
             type="button"
@@ -212,13 +255,25 @@ export function BackgroundAppsView({
 
       {/* Lifecycle Summary Strip */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="rounded-2xl bg-[#13171D] border border-emerald-500/25 p-5">
+          <div className="flex items-center gap-2 text-xs text-emerald-400">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span className="font-medium">Protected (Never cleared or closed)</span>
+          </div>
+          <p className="mt-1 font-mono text-2xl font-bold text-white tabular-nums">
+            {protectedApps.length} apps
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            Skipped during cache clear & background close
+          </p>
+        </div>
         <div className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-5">
           <p className="text-xs text-slate-400">Restricted during game</p>
-          <p className="mt-1 font-mono text-2xl font-bold text-emerald-400 tabular-nums">
+          <p className="mt-1 font-mono text-2xl font-bold text-sky-400 tabular-nums">
             {restrictedRuleApps.length} apps
           </p>
           <p className="mt-1 font-mono text-xs text-slate-400 tabular-nums">
-            ~{restrictedRamMb} MB saved while playing
+            ~{restrictedRamMb} MB saved · Returns normal on exit
           </p>
         </div>
         <div className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-5">
@@ -230,15 +285,6 @@ export function BackgroundAppsView({
             {runningRamMb} MB active load
           </p>
         </div>
-        <div className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-5">
-          <div className="flex items-center gap-2 text-xs text-sky-400">
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span className="font-medium">Auto-restore on game exit</span>
-          </div>
-          <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
-            When you close the game, restricted apps immediately return to normal background working. System apps are never listed or touched.
-          </p>
-        </div>
       </section>
 
       {showAdd && (
@@ -246,7 +292,33 @@ export function BackgroundAppsView({
           onSubmit={handleAddSubmit}
           className="rounded-2xl bg-[#13171D] border border-white/[0.1] p-6 space-y-4"
         >
-          <h2 className="text-base font-semibold text-white">Add installed non-system app</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base font-semibold text-white">
+              {addMode === 'protect'
+                ? 'Add protected app (never clear cache or close)'
+                : 'Add installed non-system app'}
+            </h2>
+            <div className="inline-flex rounded-xl bg-[#0B0D10] border border-white/[0.08] p-1">
+              <button
+                type="button"
+                onClick={() => setAddMode('protect')}
+                className={`min-h-[32px] rounded-lg px-3 text-xs font-medium cursor-pointer ${
+                  addMode === 'protect' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400'
+                }`}
+              >
+                Protect app
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddMode('restrict')}
+                className={`min-h-[32px] rounded-lg px-3 text-xs font-medium cursor-pointer ${
+                  addMode === 'restrict' ? 'bg-sky-500/20 text-sky-300' : 'text-slate-400'
+                }`}
+              >
+                Restrict in game
+              </button>
+            </div>
+          </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label htmlFor="bg-app-name" className="block text-xs font-medium text-slate-400">
@@ -322,7 +394,8 @@ export function BackgroundAppsView({
         <div className="inline-flex flex-wrap rounded-xl bg-[#13171D] border border-white/[0.08] p-1">
           {[
             { id: 'running' as const, label: `Running (${runningApps.length})` },
-            { id: 'restricted' as const, label: `Restricted in game (${restrictedRuleApps.length})` },
+            { id: 'protected' as const, label: `Protected (${protectedApps.length})` },
+            { id: 'restricted' as const, label: `Restricted (${restrictedRuleApps.length})` },
             { id: 'social' as const, label: `Social (${runningSocialApps.length})` },
             { id: 'stopped' as const, label: `Stopped (${stoppedApps.length})` },
           ].map((tab) => (
@@ -357,9 +430,11 @@ export function BackgroundAppsView({
           <div className="p-8 text-center text-sm text-slate-400">
             {filter === 'stopped'
               ? 'No non-system apps are stopped right now.'
-              : filter === 'restricted'
-                ? 'No apps are marked to restrict during games yet. Toggle "Restrict in game" on any app.'
-                : 'No running non-system apps in this filter.'}
+              : filter === 'protected'
+                ? 'No protected apps yet. Tap "Protect" on any app so cache clearing and background closing skip it.'
+                : filter === 'restricted'
+                  ? 'No apps are marked to restrict during games yet. Toggle "Restrict" on any app.'
+                  : 'No running non-system apps in this filter.'}
           </div>
         ) : (
           visibleApps.map((app) => {
@@ -376,9 +451,14 @@ export function BackgroundAppsView({
                       · {app.category === 'social' ? 'Social media' : 'Third-party'} ·{' '}
                       <span className="font-mono tabular-nums">{app.ramMb} MB</span>
                     </span>
-                    {!app.running && (
+                    {app.protectedFromCleanup && (
+                      <span className="text-xs font-medium text-emerald-400">
+                        · Protected (skipped on boost)
+                      </span>
+                    )}
+                    {!app.running && !app.protectedFromCleanup && (
                       <span className="text-xs font-medium text-sky-400">
-                        · Restricted while gaming
+                        · Closed / restricted
                       </span>
                     )}
                   </div>
@@ -390,16 +470,30 @@ export function BackgroundAppsView({
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    onClick={() => onToggleProtected(app.id)}
+                    aria-pressed={app.protectedFromCleanup}
+                    className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer border ${
+                      app.protectedFromCleanup
+                        ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                        : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Shield className="w-3 h-3" />
+                    {app.protectedFromCleanup ? 'Protected: ON' : 'Protect'}
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => onToggleRestrictDuringGame(app.id)}
                     aria-pressed={app.restrictDuringGame}
                     className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer border ${
-                      app.restrictDuringGame
+                      app.restrictDuringGame && !app.protectedFromCleanup
                         ? 'bg-sky-500/15 border-sky-500/45 text-sky-300'
                         : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     <Lock className="w-3 h-3" />
-                    {app.restrictDuringGame ? 'Restrict in game: ON' : 'Restrict in game: OFF'}
+                    {app.restrictDuringGame && !app.protectedFromCleanup ? 'Restrict: ON' : 'Restrict'}
                   </button>
 
                   <button
@@ -453,28 +547,8 @@ export function BackgroundAppsView({
               Redmi A2 open/close background rules
             </h2>
             <p className="mt-1 text-xs text-slate-400">
-              Restricts only your selected non-system apps when a game opens, and returns them to normal when the game closes.
+              Restricts only your selected non-system apps when a game opens, and returns them to normal when the game closes (on-device Shizuku / Termux).
             </p>
-          </div>
-          <div className="inline-flex rounded-xl bg-[#0B0D10] border border-white/[0.08] p-1 self-start">
-            <button
-              type="button"
-              onClick={() => setPrefixAdb(true)}
-              className={`min-h-[34px] rounded-lg px-3 text-xs font-medium cursor-pointer ${
-                prefixAdb ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              PC (adb shell)
-            </button>
-            <button
-              type="button"
-              onClick={() => setPrefixAdb(false)}
-              className={`min-h-[34px] rounded-lg px-3 text-xs font-medium cursor-pointer ${
-                !prefixAdb ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Shizuku / Termux
-            </button>
           </div>
         </div>
 
@@ -501,15 +575,53 @@ export function BackgroundAppsView({
           <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-4">
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs font-medium text-slate-200">
-                2. When game opens — restrict {restrictedRuleApps.length} selected non-system app(s)
+                2. Clear non-system apps cache (skips {protectedApps.length} protected & system apps)
+              </p>
+              <button
+                type="button"
+                onClick={() => copyText(clearCacheCommand, 'clear-cache')}
+                className="min-h-[32px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 text-xs font-semibold text-[#0B0D10] hover:bg-emerald-400 cursor-pointer shrink-0"
+              >
+                {copiedId === 'clear-cache' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedId === 'clear-cache' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <pre className="mt-2.5 overflow-x-auto font-mono text-xs text-slate-300 leading-relaxed">
+              <code>{clearCacheCommand}</code>
+            </pre>
+          </div>
+
+          <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs font-medium text-slate-200">
+                3. Close running background apps (skips {protectedApps.length} protected, active game & system apps)
+              </p>
+              <button
+                type="button"
+                onClick={() => copyText(closeBgCommand, 'close-bg')}
+                className="min-h-[32px] inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 text-xs font-semibold text-[#0B0D10] hover:bg-sky-400 cursor-pointer shrink-0"
+              >
+                {copiedId === 'close-bg' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedId === 'close-bg' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <pre className="mt-2.5 overflow-x-auto font-mono text-xs text-slate-300 leading-relaxed">
+              <code>{closeBgCommand}</code>
+            </pre>
+          </div>
+
+          <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs font-medium text-slate-200">
+                4. When game opens — restrict {restrictedRuleApps.length} selected non-system app(s)
               </p>
               {restrictOnOpenCommand && (
                 <button
                   type="button"
                   onClick={() => copyText(restrictOnOpenCommand, 'restrict-open')}
-                  className="min-h-[32px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 text-xs font-semibold text-[#0B0D10] hover:bg-emerald-400 cursor-pointer shrink-0"
+                  className="min-h-[32px] inline-flex items-center gap-1.5 rounded-lg bg-white/[0.07] px-2.5 text-xs text-slate-200 hover:bg-white/[0.12] cursor-pointer shrink-0"
                 >
-                  {copiedId === 'restrict-open' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedId === 'restrict-open' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedId === 'restrict-open' ? 'Copied' : 'Copy'}
                 </button>
               )}
@@ -517,7 +629,7 @@ export function BackgroundAppsView({
             <pre className="mt-2.5 overflow-x-auto font-mono text-xs text-slate-300 leading-relaxed">
               <code>
                 {restrictOnOpenCommand ||
-                  '# Turn on "Restrict in game" for any app above to generate this command.'}
+                  '# Turn on "Restrict" for any app above to generate this command.'}
               </code>
             </pre>
           </div>
@@ -525,7 +637,7 @@ export function BackgroundAppsView({
           <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-4">
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs font-medium text-slate-200">
-                3. When game closes — return those {restrictedRuleApps.length} app(s) to normal working
+                5. When game closes — return those {restrictedRuleApps.length} app(s) to normal working
               </p>
               {restoreOnCloseCommand && (
                 <button
@@ -541,7 +653,7 @@ export function BackgroundAppsView({
             <pre className="mt-2.5 overflow-x-auto font-mono text-xs text-slate-300 leading-relaxed">
               <code>
                 {restoreOnCloseCommand ||
-                  '# Turn on "Restrict in game" for any app above to generate its restore command.'}
+                  '# Turn on "Restrict" for any app above to generate its restore command.'}
               </code>
             </pre>
           </div>

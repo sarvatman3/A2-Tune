@@ -10,6 +10,7 @@ import {
   isNativeAndroid,
   openAccessibilitySettingsNative,
   openAppInfoNative,
+  openFocusModeSettingsNative,
   startAppInfoCacheCleanNative,
 } from '../utils/shizukuBridge';
 import { AllocationRing } from './AllocationRing';

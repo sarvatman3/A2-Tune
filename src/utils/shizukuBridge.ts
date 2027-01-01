@@ -92,6 +92,7 @@ interface ShizukuBridgeNativePlugin {
   }>;
   openAppInfo(options: { packageName: string }): Promise<{ opened: boolean }>;
   openAccessibilitySettings(): Promise<{ opened: boolean }>;
+  openFocusModeSettings(): Promise<{ opened: boolean }>;
   requestBatteryWhitelist(): Promise<{ ignoring: boolean }>;
   runCommand(options: { command: string }): Promise<{ output: string; ok: boolean }>;
   listThirdPartyApps(): Promise<{ apps: DetectedThirdPartyApp[] }>;
@@ -246,6 +247,16 @@ export async function openAccessibilitySettingsNative(): Promise<boolean> {
   if (!isNativeAndroid()) return false;
   try {
     const res = await ShizukuBridgeNative.openAccessibilitySettings();
+    return Boolean(res.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function openFocusModeSettingsNative(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await ShizukuBridgeNative.openFocusModeSettings();
     return Boolean(res.opened);
   } catch {
     return false;

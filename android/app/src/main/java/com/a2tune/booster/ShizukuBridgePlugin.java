@@ -788,16 +788,39 @@ public class ShizukuBridgePlugin extends Plugin {
     }
 
     @PluginMethod
-    public void openAccessibilitySettings(PluginCall call) {
+    public void openFocusModeSettings(PluginCall call) {
+        Context ctx = getContext();
         try {
-            Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+            Intent intent = new Intent();
+            intent.setClassName(
+                    "com.google.android.apps.wellbeing",
+                    "com.google.android.apps.wellbeing.settings.TopLevelSettingsActivity"
+            );
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
+            ctx.startActivity(intent);
             JSObject res = new JSObject();
             res.put("opened", true);
             call.resolve(res);
-        } catch (Exception e) {
-            call.reject("Could not open Accessibility Settings: " + e.getMessage());
+        } catch (Exception e1) {
+            try {
+                Intent intent2 = new Intent("com.google.android.apps.wellbeing.action.FOCUS_MODE");
+                intent2.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(intent2);
+                JSObject res = new JSObject();
+                res.put("opened", true);
+                call.resolve(res);
+            } catch (Exception e2) {
+                try {
+                    Intent intent3 = new Intent(Settings.ACTION_SETTINGS);
+                    intent3.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(intent3);
+                    JSObject res = new JSObject();
+                    res.put("opened", true);
+                    call.resolve(res);
+                } catch (Exception e3) {
+                    call.reject("Could not open Digital Wellbeing / Focus Mode: " + e3.getMessage());
+                }
+            }
         }
     }
 

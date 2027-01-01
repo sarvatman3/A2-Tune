@@ -1057,6 +1057,8 @@ public class GameWatcherService extends Service {
                     dndActivatedByBooster = true;
                     cmd.append("cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1; ");
                 }
+                // Automatically turn on Focus Mode / Digital Wellbeing restriction mode if available
+                cmd.append("cmd wellbeing mode set-state 1 2>/dev/null || cmd appops set com.google.android.apps.wellbeing RUN_ANY_IN_BACKGROUND allow 2>/dev/null; ");
                 cmd.append("pm list packages -3 2>/dev/null");
 
                 String stage1Out = ShizukuHolder.exec(this, cmd.toString());

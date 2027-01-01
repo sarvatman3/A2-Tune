@@ -99,6 +99,7 @@ public class GameWatcherService extends Service {
 
     private static volatile boolean running = false;
     private static volatile String currentActiveGamePkg = null;
+    private static volatile String lastBoostedGamePkg = null;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicInteger capsuleGeneration = new AtomicInteger(0);
@@ -398,8 +399,10 @@ public class GameWatcherService extends Service {
         boolean inLibrary = isLibraryGame(topPkg, library);
 
         if (inLibrary && !topPkg.equals(currentActiveGamePkg)) {
+            final boolean isSameGameRepeat = topPkg.equals(lastBoostedGamePkg);
             final String previousGame = currentActiveGamePkg;
             currentActiveGamePkg = topPkg;
+            lastBoostedGamePkg = topPkg;
             WatcherConfigStore.writeRuntimeState(this, true, topPkg);
             final String launchGamePkg = topPkg;
             final String launchMode = prefs().getString(KEY_MODE, "balanced");
@@ -410,14 +413,16 @@ public class GameWatcherService extends Service {
             // Show Stage 1 immediately and ALWAYS arm a hard safety hide timer so capsule never gets stuck
             mainHandler.post(() -> {
                 cancelCapsuleTasks();
-                showStagedBoostCapsule(
-                        "A2 Tune activated",
-                        launchGamePkg + " · " + launchMode.toUpperCase(Locale.US) + (launchDnd ? " · DND ON" : ""),
-                        0,
-                        Color.parseColor("#3B82F6"),
-                        gen
-                );
-                attachEdgeHandle();
+                if (!isSameGameRepeat) {
+                    showStagedBoostCapsule(
+                            "A2 Tune activated",
+                            launchGamePkg + " · " + launchMode.toUpperCase(Locale.US) + (launchDnd ? " · DND ON" : ""),
+                            0,
+                            Color.parseColor("#3B82F6"),
+                            gen
+                    );
+                    attachEdgeHandle();
+                }
                 scheduleCapsuleTask(() -> {
                     if (gen == capsuleGeneration.get()) {
                         hideBoostCapsuleAnimated();
@@ -427,14 +432,15 @@ public class GameWatcherService extends Service {
 
             // Offload all blocking Shizuku work to the single worker thread so polling stays instant
             runWorker(() -> {
-                if (previousGame != null) {
+                if (previousGame != null && !previousGame.equals(topPkg)) {
                     deactivateGameMode(previousGame);
                 }
-                activateGameMode(launchGamePkg, gen);
+                activateGameMode(launchGamePkg, isSameGameRepeat ? -1 : gen);
             });
         } else if (!inLibrary && currentActiveGamePkg != null) {
             final String previousGame = currentActiveGamePkg;
             currentActiveGamePkg = null;
+            lastBoostedGamePkg = null;
             WatcherConfigStore.writeRuntimeState(this, true, null);
             // Remove overlay and reset notification IMMEDIATELY before Shizuku restoration finishes
             mainHandler.post(this::removeAllOverlays);

@@ -1,0 +1,532 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Check, Copy, Download, FileText, Play, RotateCcw, Shield, Smartphone } from 'lucide-react';
+import { BoostModeId, GameEntry, TunerSettings } from '../types';
+import { MODE_PROFILES } from '../data/profiles';
+import {
+  buildApplyCommands,
+  buildAutoLifecycleCommands,
+  buildRevertCommands,
+  formatShellScript,
+} from '../utils/scriptBuilder';
+import { buildClaudeApkPrompt, downloadApkPromptPdf } from '../utils/pdfExport';
+import {
+  getShizukuStatus,
+  grantOverlayViaShizuku,
+  isNativeAndroid,
+  requestShizukuPermission,
+  runShizukuCommand,
+  setNativeWatcherEnabled,
+  ShizukuStatus,
+  syncNativeBoosterConfig,
+} from '../utils/shizukuBridge';
+
+interface CommandsViewProps {
+  mode: BoostModeId;
+  activeGame: GameEntry | null;
+  games: GameEntry[];
+  restrictedPackages: string[];
+  settings: TunerSettings;
+}
+
+export function CommandsView({
+  mode,
+  activeGame,
+  games,
+  restrictedPackages,
+  settings,
+}: CommandsViewProps) {
+  const [scriptKind, setScriptKind] = useState<'auto' | 'apply' | 'revert'>('auto');
+  const [prefixAdb, setPrefixAdb] = useState(false);
+  const [copiedAll, setCopiedAll] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [shizukuStatus, setShizukuStatus] = useState<ShizukuStatus | null>(null);
+  const [shizukuFeedback, setShizukuFeedback] = useState<string>('');
+  const [runningNative, setRunningNative] = useState(false);
+
+  const nativeAndroid = isNativeAndroid();
+  const profile = MODE_PROFILES[mode];
+
+  const refreshShizuku = async () => {
+    if (!nativeAndroid) return;
+    try {
+      const status = await getShizukuStatus();
+      setShizukuStatus(status);
+    } catch (err) {
+      setShizukuFeedback(err instanceof Error ? err.message : 'Could not read Shizuku state.');
+    }
+  };
+
+  useEffect(() => {
+    void refreshShizuku();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleConnectShizuku = async () => {
+    setShizukuFeedback('');
+    try {
+      const granted = await requestShizukuPermission();
+      await refreshShizuku();
+      setShizukuFeedback(
+        granted
+          ? 'Shizuku connected and permission granted.'
+          : 'Shizuku permission denied. Open Shizuku and allow A2 Tune.',
+      );
+    } catch (err) {
+      setShizukuFeedback(err instanceof Error ? err.message : 'Start Shizuku first.');
+    }
+  };
+
+  const handleGrantOverlay = async () => {
+    setShizukuFeedback('');
+    try {
+      const res = await grantOverlayViaShizuku();
+      await refreshShizuku();
+      setShizukuFeedback(
+        res.overlayGranted
+          ? 'Overlay + Usage stats granted on Android Go via Shizuku.'
+          : `Result: ${res.output || 'Open Android Settings -> Display over other apps for A2 Tune.'}`,
+      );
+    } catch (err) {
+      setShizukuFeedback(err instanceof Error ? err.message : 'Grant Shizuku first.');
+    }
+  };
+
+  const handleToggleWatcher = async () => {
+    if (!shizukuStatus) return;
+    const next = !shizukuStatus.watcherEnabled;
+    try {
+      await syncNativeBoosterConfig({
+        libraryPackages: games.map((g) => g.packageName),
+        restrictedPackages,
+        mode,
+        settings,
+      });
+      await setNativeWatcherEnabled(next);
+      await refreshShizuku();
+      setShizukuFeedback(
+        next
+          ? 'Auto-Watcher ON: booster activates automatically when any library game opens.'
+          : 'Auto-Watcher turned OFF.',
+      );
+    } catch (err) {
+      setShizukuFeedback(err instanceof Error ? err.message : 'Failed to toggle Auto-Watcher.');
+    }
+  };
+
+  const handleRunCurrentScriptOnDevice = async () => {
+    if (scriptKind === 'auto') {
+      await handleToggleWatcher();
+      return;
+    }
+    setRunningNative(true);
+    setShizukuFeedback('');
+    try {
+      const joined = commands.map((c) => c.command).join(' && ');
+      const res = await runShizukuCommand(joined);
+      setShizukuFeedback(
+        res.ok
+          ? `Executed ${commands.length} command(s) via Shizuku.`
+          : res.output || 'Shizuku command failed.',
+      );
+    } catch (err) {
+      setShizukuFeedback(err instanceof Error ? err.message : 'Failed running via Shizuku.');
+    } finally {
+      setRunningNative(false);
+    }
+  };
+
+  const commands = useMemo(() => {
+    if (scriptKind === 'auto') {
+      return buildAutoLifecycleCommands(mode, games, settings, restrictedPackages, prefixAdb);
+    }
+    if (scriptKind === 'apply') {
+      return buildApplyCommands(mode, activeGame, settings, prefixAdb, restrictedPackages);
+    }
+    return buildRevertCommands(activeGame, prefixAdb, restrictedPackages);
+  }, [scriptKind, mode, activeGame, games, restrictedPackages, settings, prefixAdb]);
+
+  const fullScript = useMemo(() => {
+    const title =
+      scriptKind === 'auto'
+        ? `Auto Open/Close Watcher (${games.length} library games)`
+        : scriptKind === 'apply'
+          ? `${profile.label} Mode (${activeGame?.name ?? 'Custom Game'})`
+          : `Deactivate Booster & Return Apps to Normal (${activeGame?.name ?? 'Custom Game'})`;
+    return formatShellScript(title, commands, prefixAdb);
+  }, [scriptKind, profile.label, activeGame?.name, games.length, commands, prefixAdb]);
+
+  const copyText = async (text: string, id?: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    if (id) {
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId(null), 1600);
+    } else {
+      setCopiedAll(true);
+      window.setTimeout(() => setCopiedAll(false), 1800);
+    }
+  };
+
+  const handleDownload = () => {
+    const slug = (activeGame?.name ?? 'redmi-a2')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    const filename =
+      scriptKind === 'auto'
+        ? 'a2-tune-auto-watcher.sh'
+        : scriptKind === 'apply'
+          ? `a2-tune-${mode}-${slug}.sh`
+          : `a2-tune-reset-${slug}.sh`;
+    const blob = new Blob([fullScript], { type: 'text/x-shellscript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-8">
+      <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <p className="text-xs font-medium text-slate-400">
+            {profile.label} mode
+            <span aria-hidden="true" className="mx-2 text-slate-600">·</span>
+            {games.length} library games
+            <span aria-hidden="true" className="mx-2 text-slate-600">·</span>
+            {restrictedPackages.length} restricted app(s)
+          </p>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">
+            ADB & Shizuku commands
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm text-slate-400 leading-relaxed">
+            Run the Auto Open/Close watcher via Shizuku/Termux so your Redmi A2 automatically boosts when a library game opens, restricts your chosen non-system apps, and returns everything to normal when closed.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => copyText(fullScript)}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-[#0B0D10] transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+            style={{ backgroundColor: scriptKind === 'revert' ? '#E2E8F0' : profile.accentHex }}
+          >
+            {copiedAll ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+            {copiedAll ? 'Script copied' : 'Copy full script'}
+          </button>
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white/[0.07] px-4 py-2.5 text-sm font-medium text-slate-100 hover:bg-white/[0.12] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            Download .sh
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadApkPromptPdf(mode, games, restrictedPackages)}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white/[0.07] px-4 py-2.5 text-sm font-medium text-slate-100 hover:bg-white/[0.12] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileText className="w-4 h-4" />
+            Prompt PDF
+          </button>
+        </div>
+      </section>
+
+      {/* Toolbar: Auto Watcher vs Apply vs Revert + PC ADB vs On-device Shizuku */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="inline-flex flex-wrap rounded-xl bg-[#13171D] border border-white/[0.08] p-1">
+          <button
+            type="button"
+            onClick={() => setScriptKind('auto')}
+            className={`min-h-[38px] rounded-lg px-4 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              scriptKind === 'auto' ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Auto Open/Close
+          </button>
+          <button
+            type="button"
+            onClick={() => setScriptKind('apply')}
+            className={`min-h-[38px] rounded-lg px-4 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              scriptKind === 'apply' ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Apply {profile.label}
+          </button>
+          <button
+            type="button"
+            onClick={() => setScriptKind('revert')}
+            className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-4 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              scriptKind === 'revert' ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Deactivate & Restore
+          </button>
+        </div>
+
+        <div className="inline-flex rounded-xl bg-[#13171D] border border-white/[0.08] p-1">
+          <button
+            type="button"
+            onClick={() => setPrefixAdb(true)}
+            className={`min-h-[38px] rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              prefixAdb ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            PC (adb shell)
+          </button>
+          <button
+            type="button"
+            onClick={() => setPrefixAdb(false)}
+            className={`min-h-[38px] rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              !prefixAdb ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Shizuku / Termux
+          </button>
+        </div>
+      </div>
+
+      {/* Individual Commands List */}
+      <div className="space-y-3">
+        {commands.map((item) => (
+          <div
+            key={item.id}
+            className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-5"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold text-white">{item.title}</h2>
+                  {item.requiresReboot && (
+                    <span className="text-[11px] font-medium text-sky-400">
+                      · Reboot once after running
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-slate-400">{item.purpose}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => copyText(item.command, item.id)}
+                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/[0.12] transition-colors whitespace-nowrap shrink-0 self-start cursor-pointer"
+              >
+                {copiedId === item.id ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy
+                  </>
+                )}
+              </button>
+            </div>
+            <pre className="mt-3 overflow-x-auto rounded-xl bg-[#0B0D10] border border-white/[0.06] px-4 py-3 font-mono text-xs text-slate-200 leading-relaxed">
+              <code>{item.command}</code>
+            </pre>
+          </div>
+        ))}
+      </div>
+
+      {/* Native Shizuku Connection & No-PC Cloud APK Section */}
+      <section className="rounded-2xl bg-[#13171D] border border-emerald-500/30 p-6 space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
+              <Shield className="w-4 h-4" />
+              <span>Shizuku Connection & Android APK</span>
+            </div>
+            <h2 className="mt-1 text-base font-semibold text-white">
+              {nativeAndroid
+                ? 'On-Device Shizuku Bridge'
+                : 'Get the APK on Your Phone (No PC Needed)'}
+            </h2>
+            <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+              {nativeAndroid
+                ? 'Connect Shizuku once so A2 Tune automatically detects library game launch/close, applies modes, toggles Do Not Disturb, and restricts selected non-system apps.'
+                : 'The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK workflow are already built into this project so you can compile the APK in the cloud directly from your phone.'}
+            </p>
+          </div>
+          {nativeAndroid && (
+            <button
+              type="button"
+              onClick={handleRunCurrentScriptOnDevice}
+              disabled={runningNative || !shizukuStatus?.shizukuGranted}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-semibold text-[#0B0D10] hover:bg-emerald-400 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              {scriptKind === 'auto'
+                ? shizukuStatus?.watcherEnabled
+                  ? 'Disable Auto-Watcher'
+                  : 'Enable Auto-Watcher'
+                : runningNative
+                  ? 'Running...'
+                  : 'Run via Shizuku'}
+            </button>
+          )}
+        </div>
+
+        {nativeAndroid ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+              <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-3.5">
+                <p className="text-slate-400">Shizuku Service</p>
+                <p className="mt-1 font-semibold text-white">
+                  {shizukuStatus?.shizukuGranted
+                    ? 'Connected & Permitted'
+                    : shizukuStatus?.shizukuAvailable
+                      ? 'Running · Tap Connect'
+                      : 'Not running (Start Shizuku app)'}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-3.5">
+                <p className="text-slate-400">Android Go Overlay</p>
+                <p className="mt-1 font-semibold text-white">
+                  {shizukuStatus?.overlayGranted ? 'Allowed' : 'Needs grant via Shizuku'}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-3.5">
+                <p className="text-slate-400">Auto-Watcher Service</p>
+                <p className="mt-1 font-semibold text-white">
+                  {shizukuStatus?.watcherRunning
+                    ? shizukuStatus.activeGamePackage
+                      ? `Active (${shizukuStatus.activeGamePackage})`
+                      : 'Standby · Watching games'
+                    : 'Off'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={handleConnectShizuku}
+                className="min-h-[38px] rounded-xl bg-sky-500 px-4 text-xs font-semibold text-[#0B0D10] hover:bg-sky-400 cursor-pointer"
+              >
+                Connect Shizuku
+              </button>
+              <button
+                type="button"
+                onClick={handleGrantOverlay}
+                className="min-h-[38px] rounded-xl bg-white/[0.08] px-4 text-xs font-medium text-white hover:bg-white/[0.14] cursor-pointer"
+              >
+                Grant Overlay (Android Go)
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleWatcher}
+                className="min-h-[38px] rounded-xl bg-white/[0.08] px-4 text-xs font-medium text-white hover:bg-white/[0.14] cursor-pointer"
+              >
+                {shizukuStatus?.watcherEnabled ? 'Stop Auto-Watcher' : 'Start Auto-Watcher'}
+              </button>
+            </div>
+
+            {shizukuFeedback && (
+              <p className="text-xs text-emerald-300" role="status">
+                {shizukuFeedback}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-xl bg-[#0B0D10] border border-white/[0.06] p-4 text-xs text-slate-300 leading-relaxed space-y-2">
+            <div className="flex items-center gap-2 font-medium text-white">
+              <Smartphone className="w-4 h-4 text-sky-400" />
+              <span>Cloud Build Steps (Phone Chrome Only — Zero PC)</span>
+            </div>
+            <ol className="list-decimal list-inside space-y-1 text-slate-400">
+              <li>Sign in to GitHub on your phone and push/sync this AI Studio project to a repository.</li>
+              <li>Open the repository on GitHub → tap <span className="text-slate-200">Actions</span> → run <span className="text-slate-200">Build A2 Tune APK</span>.</li>
+              <li>Download <span className="text-slate-200">A2-Tune-RedmiA2-debug-apk</span> from Artifacts, unzip it, and install <span className="font-mono text-slate-200">app-debug.apk</span>.</li>
+              <li>Start <span className="text-slate-200">Shizuku</span> with Wireless debugging, open A2 Tune → Commands → tap <span className="text-slate-200">Connect Shizuku</span>.</li>
+            </ol>
+          </div>
+        )}
+      </section>
+
+      {/* How to run on Redmi A2 */}
+      <section className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-6">
+        <h3 className="text-base font-semibold text-white">
+          How to run on Redmi A2 (no root needed)
+        </h3>
+        <div className="mt-4 grid grid-cols-1 gap-6 md:grid-cols-2 text-xs text-slate-400 leading-relaxed">
+          <div>
+            <p className="text-sm font-medium text-slate-100">Option A — From a computer (ADB)</p>
+            <ol className="mt-2 space-y-1.5 list-decimal list-inside">
+              <li>Open Settings → About phone → tap Build number 7 times.</li>
+              <li>Open Developer options and turn on USB debugging.</li>
+              <li>Connect via USB and run the copied commands inside platform-tools terminal.</li>
+              <li>Use Restore defaults whenever you want stock behavior back.</li>
+            </ol>
+          </div>
+          <div>
+            <p className="text-sm font-medium text-slate-100">Option B — Directly on phone (Shizuku)</p>
+            <ol className="mt-2 space-y-1.5 list-decimal list-inside">
+              <li>Enable Wireless debugging in Developer options over Wi-Fi.</li>
+              <li>Start Shizuku and pair it with the 6-digit Wireless debugging code.</li>
+              <li>Inside the A2 Tune APK, tap Connect Shizuku above (or paste commands into aShell).</li>
+              <li>System apps stay untouched because the script only targets third-party packages (<span className="font-mono text-slate-200">pm list packages -3</span>).</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      {/* APK + Shizuku PDF Builder Card */}
+      <section className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-6 space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="text-base font-semibold text-white">
+              Android APK + Shizuku Prompt PDF
+            </h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Exports a PDF containing your AI Studio shareable link, your current game library & restricted apps, step-by-step APK instructions, and the full prompt for Claude.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                copyText(buildClaudeApkPrompt(mode, games, restrictedPackages), 'claude-prompt')
+              }
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.07] px-4 py-2 text-xs font-medium text-slate-100 hover:bg-white/[0.13] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {copiedId === 'claude-prompt' ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  Prompt copied
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy prompt
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadApkPromptPdf(mode, games, restrictedPackages)}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-emerald-400 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Download Prompt PDF
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

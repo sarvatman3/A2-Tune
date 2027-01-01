@@ -1,0 +1,598 @@
+import { useEffect, useMemo, useState } from 'react';
+import { BookOpen, Check, Copy, Gamepad2, Gauge, Layers, Terminal } from 'lucide-react';
+import { ActiveTab, BackgroundAppEntry, BoostModeId, GameEntry, TunerSettings } from './types';
+import { INITIAL_BACKGROUND_APPS, INITIAL_GAMES, MODE_PROFILES } from './data/profiles';
+import { buildApplyCommands, formatShellScript } from './utils/scriptBuilder';
+import { BoosterView } from './components/BoosterView';
+import { GamesView } from './components/GamesView';
+import { BackgroundAppsView } from './components/BackgroundAppsView';
+import { CommandsView } from './components/CommandsView';
+import { ResearchView } from './components/ResearchView';
+import { VivoGameOverlay } from './components/VivoGameOverlay';
+import {
+  DetectedThirdPartyApp,
+  isNativeAndroid,
+  runShizukuCommand,
+  setDoNotDisturbViaShizuku,
+  syncNativeBoosterConfig,
+} from './utils/shizukuBridge';
+import { buildStopSingleAppCommand } from './utils/scriptBuilder';
+
+const STORAGE_KEY = 'a2-tune-state-v1';
+
+interface PersistedState {
+  mode: BoostModeId;
+  activeGameId: string;
+  games: GameEntry[];
+  bgApps: BackgroundAppEntry[];
+  settings: TunerSettings;
+}
+
+function getDefaultSettings(mode: BoostModeId): TunerSettings {
+  const p = MODE_PROFILES[mode];
+  return {
+    autoBoostOnLaunch: true,
+    blockNotificationsDnd: false,
+    forceGpuRendering: p.forceGpuRendering,
+    disableHwOverlays: p.disableHwOverlays,
+    disableRamExtension: p.disableRamExtension,
+    downscaleFactor: p.defaultScale,
+    refreshTarget: p.refreshTarget,
+  };
+}
+
+function loadPersistedState(): PersistedState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedState>;
+      const mode: BoostModeId =
+        parsed.mode === 'normal' || parsed.mode === 'balanced' || parsed.mode === 'monster'
+          ? parsed.mode
+          : 'balanced';
+      const games = Array.isArray(parsed.games) && parsed.games.length > 0 ? parsed.games : INITIAL_GAMES;
+      const bgApps: BackgroundAppEntry[] =
+        Array.isArray(parsed.bgApps) && parsed.bgApps.length > 0
+          ? parsed.bgApps.map((a) => ({
+              ...a,
+              restrictDuringGame: Boolean(a.restrictDuringGame),
+            }))
+          : INITIAL_BACKGROUND_APPS;
+      const activeGameId =
+        typeof parsed.activeGameId === 'string' && games.some((g) => g.id === parsed.activeGameId)
+          ? parsed.activeGameId
+          : games[0].id;
+      const settings: TunerSettings = {
+        ...getDefaultSettings(mode),
+        ...(parsed.settings ?? {}),
+      };
+      return { mode, activeGameId, games, bgApps, settings };
+    }
+  } catch {
+    // Fall back to defaults if localStorage is unavailable or corrupt
+  }
+
+  return {
+    mode: 'balanced',
+    activeGameId: INITIAL_GAMES[0].id,
+    games: INITIAL_GAMES,
+    bgApps: INITIAL_BACKGROUND_APPS,
+    settings: getDefaultSettings('balanced'),
+  };
+}
+
+const NAV_ITEMS: { id: ActiveTab; label: string; icon: typeof Gauge }[] = [
+  { id: 'booster', label: 'Booster', icon: Gauge },
+  { id: 'games', label: 'Games', icon: Gamepad2 },
+  { id: 'apps', label: 'BG Apps', icon: Layers },
+  { id: 'commands', label: 'Commands', icon: Terminal },
+  { id: 'research', label: 'Analysis', icon: BookOpen },
+];
+
+export default function App() {
+  const initial = useMemo(() => loadPersistedState(), []);
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('booster');
+  const [mode, setMode] = useState<BoostModeId>(initial.mode);
+  const [games, setGames] = useState<GameEntry[]>(initial.games);
+  const [bgApps, setBgApps] = useState<BackgroundAppEntry[]>(initial.bgApps);
+  const [activeGameId, setActiveGameId] = useState<string>(initial.activeGameId);
+  const [settings, setSettings] = useState<TunerSettings>(initial.settings);
+  const [copiedQuick, setCopiedQuick] = useState(false);
+  const [launchedGameId, setLaunchedGameId] = useState<string | null>(null);
+  const [exitNotice, setExitNotice] = useState<string | null>(null);
+
+  const activeGame = useMemo(
+    () => games.find((g) => g.id === activeGameId) ?? games[0] ?? null,
+    [games, activeGameId],
+  );
+
+  const launchedGame = useMemo(
+    () => (launchedGameId ? games.find((g) => g.id === launchedGameId) ?? null : null),
+    [games, launchedGameId],
+  );
+
+  const boosterActive = launchedGame !== null;
+
+  const runningBgCount = useMemo(
+    () => bgApps.filter((a) => a.running).length,
+    [bgApps],
+  );
+
+  const restrictedPackages = useMemo(
+    () => bgApps.filter((a) => a.restrictDuringGame).map((a) => a.packageName),
+    [bgApps],
+  );
+
+  useEffect(() => {
+    try {
+      const payload: PersistedState = { mode, activeGameId, games, bgApps, settings };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore quota errors
+    }
+
+    if (isNativeAndroid()) {
+      void syncNativeBoosterConfig({
+        libraryPackages: games.map((g) => g.packageName),
+        restrictedPackages,
+        mode,
+        settings,
+      });
+    }
+  }, [mode, activeGameId, games, bgApps, settings, restrictedPackages]);
+
+  const handleToggleRestrictDuringGame = (id: string) => {
+    setBgApps((prev) =>
+      prev.map((a) => {
+        if (a.id !== id) return a;
+        const nextRestrict = !a.restrictDuringGame;
+        return {
+          ...a,
+          restrictDuringGame: nextRestrict,
+          // If booster is currently active inside a game, apply restriction live
+          running: boosterActive ? !nextRestrict : a.running,
+        };
+      }),
+    );
+  };
+
+  const handleStopBgApp = (id: string) => {
+    const target = bgApps.find((a) => a.id === id);
+    if (target && isNativeAndroid()) {
+      void runShizukuCommand(buildStopSingleAppCommand(target.packageName, false));
+    }
+    setBgApps((prev) => prev.map((a) => (a.id === id ? { ...a, running: false } : a)));
+  };
+
+  const handleStopMultipleBgApps = (ids: string[]) => {
+    const idSet = new Set(ids);
+    if (isNativeAndroid()) {
+      const cmds = bgApps
+        .filter((a) => idSet.has(a.id))
+        .map((a) => buildStopSingleAppCommand(a.packageName, false))
+        .join('; ');
+      if (cmds) void runShizukuCommand(cmds);
+    }
+    setBgApps((prev) => prev.map((a) => (idSet.has(a.id) ? { ...a, running: false } : a)));
+  };
+
+  const handleRestoreBgApp = (id: string) => {
+    const target = bgApps.find((a) => a.id === id);
+    if (target && isNativeAndroid()) {
+      void runShizukuCommand(
+        `cmd appops set "${target.packageName}" RUN_ANY_IN_BACKGROUND allow; am set-standby-bucket "${target.packageName}" active`,
+      );
+    }
+    setBgApps((prev) => prev.map((a) => (a.id === id ? { ...a, running: true } : a)));
+  };
+
+  const handleRestoreAllBgApps = () => {
+    if (isNativeAndroid()) {
+      const cmds = bgApps
+        .map(
+          (a) =>
+            `cmd appops set "${a.packageName}" RUN_ANY_IN_BACKGROUND allow; am set-standby-bucket "${a.packageName}" active`,
+        )
+        .join('; ');
+      if (cmds) void runShizukuCommand(cmds);
+    }
+    setBgApps((prev) => prev.map((a) => ({ ...a, running: true })));
+  };
+
+  const handleAddBgApp = (entry: Omit<BackgroundAppEntry, 'id'>) => {
+    setBgApps((prev) => [
+      { ...entry, id: `bg-${Date.now()}` },
+      ...prev,
+    ]);
+  };
+
+  const handleMergeDetectedApps = (detected: DetectedThirdPartyApp[]) => {
+    setBgApps((prev) => {
+      const byPkg = new Map(prev.map((item) => [item.packageName, item]));
+      const updated = prev.map((item) => {
+        const found = detected.find((d) => d.packageName === item.packageName);
+        return found ? { ...item, running: found.running } : item;
+      });
+      const added: BackgroundAppEntry[] = [];
+      for (const d of detected) {
+        if (!byPkg.has(d.packageName)) {
+          const tail = d.packageName.split('.').pop() || d.packageName;
+          const prettyName = tail.charAt(0).toUpperCase() + tail.slice(1);
+          added.push({
+            id: `scan-${d.packageName}`,
+            name: prettyName,
+            packageName: d.packageName,
+            category: 'utility',
+            ramMb: 85,
+            running: d.running,
+            restrictDuringGame: false,
+          });
+        }
+      }
+      return [...updated, ...added];
+    });
+  };
+
+  const handleSelectMode = (nextMode: BoostModeId) => {
+    setMode(nextMode);
+    const nextSettings = getDefaultSettings(nextMode);
+    setSettings((prev) => ({
+      ...nextSettings,
+      autoBoostOnLaunch: prev.autoBoostOnLaunch,
+      blockNotificationsDnd: prev.blockNotificationsDnd,
+    }));
+    if (activeGame) {
+      setGames((prev) =>
+        prev.map((g) =>
+          g.id === activeGame.id
+            ? { ...g, selectedMode: nextMode, downscaleFactor: nextSettings.downscaleFactor }
+            : g,
+        ),
+      );
+    }
+  };
+
+  const handleSelectGame = (id: string) => {
+    setActiveGameId(id);
+    const chosen = games.find((g) => g.id === id);
+    if (chosen) {
+      setMode(chosen.selectedMode);
+      setSettings((prev) => ({
+        ...getDefaultSettings(chosen.selectedMode),
+        autoBoostOnLaunch: prev.autoBoostOnLaunch,
+        blockNotificationsDnd: prev.blockNotificationsDnd,
+        downscaleFactor: chosen.downscaleFactor,
+        refreshTarget: chosen.targetFps,
+      }));
+    }
+  };
+
+  const handleSelectGameAndLoad = (game: GameEntry) => {
+    setActiveGameId(game.id);
+    setMode(game.selectedMode);
+    setSettings((prev) => ({
+      ...getDefaultSettings(game.selectedMode),
+      autoBoostOnLaunch: prev.autoBoostOnLaunch,
+      blockNotificationsDnd: prev.blockNotificationsDnd,
+      downscaleFactor: game.downscaleFactor,
+      refreshTarget: game.targetFps,
+    }));
+    setActiveTab('booster');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleLaunchGame = (gameToLaunch?: GameEntry) => {
+    const target = gameToLaunch ?? activeGame;
+    if (!target) return;
+    setExitNotice(null);
+    setActiveGameId(target.id);
+    setMode(target.selectedMode);
+    setSettings((prev) => ({
+      ...getDefaultSettings(target.selectedMode),
+      autoBoostOnLaunch: prev.autoBoostOnLaunch,
+      blockNotificationsDnd: prev.blockNotificationsDnd,
+      downscaleFactor: target.downscaleFactor,
+      refreshTarget: target.targetFps,
+    }));
+    // Automatically restrict only the specific non-system apps marked for game-time restriction
+    setBgApps((prev) =>
+      prev.map((a) => (a.restrictDuringGame ? { ...a, running: false } : a)),
+    );
+    if (isNativeAndroid() && settings.blockNotificationsDnd) {
+      void setDoNotDisturbViaShizuku(true);
+    }
+    setLaunchedGameId(target.id);
+  };
+
+  const handleCloseGame = () => {
+    const closedName = launchedGame?.name ?? 'Game';
+    const restoredCount = bgApps.filter((a) => a.restrictDuringGame).length;
+    // Deactivate booster & return restricted non-system apps back to normal working
+    setLaunchedGameId(null);
+    setBgApps((prev) =>
+      prev.map((a) => (a.restrictDuringGame ? { ...a, running: true } : a)),
+    );
+    if (isNativeAndroid() && settings.blockNotificationsDnd) {
+      void setDoNotDisturbViaShizuku(false);
+    }
+    const dndNote = settings.blockNotificationsDnd ? ' · Notifications unblocked (DND OFF)' : '';
+    setExitNotice(
+      restoredCount > 0
+        ? `${closedName} closed · Booster inactive · ${restoredCount} restricted app(s) returned to normal${dndNote}`
+        : `${closedName} closed · Booster inactive (normal phone mode)${dndNote}`,
+    );
+  };
+
+  const handleUpdateSettings = (patch: Partial<TunerSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+    if (boosterActive && patch.blockNotificationsDnd !== undefined && isNativeAndroid()) {
+      void setDoNotDisturbViaShizuku(patch.blockNotificationsDnd);
+    }
+    if (activeGame && (patch.downscaleFactor !== undefined || patch.refreshTarget !== undefined)) {
+      setGames((prev) =>
+        prev.map((g) =>
+          g.id === activeGame.id
+            ? {
+                ...g,
+                downscaleFactor: patch.downscaleFactor ?? g.downscaleFactor,
+                targetFps: patch.refreshTarget ?? g.targetFps,
+              }
+            : g,
+        ),
+      );
+    }
+  };
+
+  const handleUpdateGame = (id: string, patch: Partial<GameEntry>) => {
+    setGames((prev) => prev.map((g) => (g.id === id ? { ...g, ...patch } : g)));
+    if (id === activeGameId && patch.selectedMode) {
+      setMode(patch.selectedMode);
+      setSettings((prev) => ({
+        ...getDefaultSettings(patch.selectedMode!),
+        autoBoostOnLaunch: prev.autoBoostOnLaunch,
+        blockNotificationsDnd: prev.blockNotificationsDnd,
+        downscaleFactor: patch.downscaleFactor ?? prev.downscaleFactor,
+        refreshTarget: patch.targetFps ?? prev.refreshTarget,
+      }));
+    }
+  };
+
+  const handleAddGame = (entry: Omit<GameEntry, 'id'>) => {
+    const newGame: GameEntry = {
+      ...entry,
+      id: `custom-${Date.now()}`,
+    };
+    setGames((prev) => [newGame, ...prev]);
+    setActiveGameId(newGame.id);
+  };
+
+  const handleRemoveGame = (id: string) => {
+    setGames((prev) => {
+      const remaining = prev.filter((g) => g.id !== id);
+      if (id === activeGameId && remaining.length > 0) {
+        setActiveGameId(remaining[0].id);
+      }
+      return remaining.length > 0 ? remaining : prev;
+    });
+  };
+
+  const handleCopyQuickScript = async () => {
+    const profile = MODE_PROFILES[mode];
+    const commands = buildApplyCommands(mode, activeGame, settings, true, restrictedPackages);
+    const script = formatShellScript(
+      `${profile.label} Mode (${activeGame?.name ?? 'Redmi A2'})`,
+      commands,
+      true,
+    );
+    try {
+      await navigator.clipboard.writeText(script);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = script;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedQuick(true);
+    window.setTimeout(() => setCopiedQuick(false), 1800);
+  };
+
+  const activeAccent = MODE_PROFILES[mode].accentHex;
+
+  return (
+    <div className="min-h-screen bg-[#0B0D10] text-[#F1F5F9] flex flex-col">
+      {/* Top Bar Contract: Brand — 4 concise single-line links — 1 primary action */}
+      <header className="sticky top-0 z-30 h-13 md:h-16 bg-[#0B0D10]/90 backdrop-blur-md border-b border-white/[0.07]">
+        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+          <a
+            href="#booster"
+            onClick={(e) => {
+              e.preventDefault();
+              setActiveTab('booster');
+            }}
+            className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+          >
+            A2 Tune
+          </a>
+
+          <nav
+            aria-label="Primary navigation"
+            className="hidden md:flex items-center gap-6 text-sm font-medium"
+          >
+            {NAV_ITEMS.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`relative py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {item.label}
+                  {active && (
+                    <span
+                      className="absolute inset-x-0 -bottom-[19px] h-[2px]"
+                      style={{ backgroundColor: activeAccent }}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <button
+            type="button"
+            onClick={handleCopyQuickScript}
+            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-white/[0.14] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {copiedQuick ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                Copied
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" />
+                Copy Script
+              </>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 lg:px-8 pt-6 pb-24 md:pt-10 md:pb-14">
+        {activeTab === 'booster' && (
+          <BoosterView
+            mode={mode}
+            boosterActive={boosterActive}
+            exitNotice={exitNotice}
+            onDismissExitNotice={() => setExitNotice(null)}
+            onSelectMode={handleSelectMode}
+            activeGame={activeGame}
+            games={games}
+            onSelectGame={handleSelectGame}
+            settings={settings}
+            onUpdateSettings={handleUpdateSettings}
+            onCopyQuickScript={handleCopyQuickScript}
+            copiedQuick={copiedQuick}
+            onOpenCommands={() => {
+              setActiveTab('commands');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenApps={() => {
+              setActiveTab('apps');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            runningBgCount={runningBgCount}
+            restrictedBgCount={restrictedPackages.length}
+            onLaunchGame={() => handleLaunchGame()}
+          />
+        )}
+
+        {activeTab === 'games' && (
+          <GamesView
+            games={games}
+            activeGameId={activeGameId}
+            onSelectGameAndLoad={handleSelectGameAndLoad}
+            onLaunchGame={(game) => handleLaunchGame(game)}
+            onUpdateGame={handleUpdateGame}
+            onAddGame={handleAddGame}
+            onRemoveGame={handleRemoveGame}
+          />
+        )}
+
+        {activeTab === 'apps' && (
+          <BackgroundAppsView
+            apps={bgApps}
+            activeGameName={launchedGame?.name ?? null}
+            onToggleRestrictDuringGame={handleToggleRestrictDuringGame}
+            onStopApp={handleStopBgApp}
+            onStopMultiple={handleStopMultipleBgApps}
+            onRestoreApp={handleRestoreBgApp}
+            onRestoreAll={handleRestoreAllBgApps}
+            onAddApp={handleAddBgApp}
+            onMergeDetectedApps={handleMergeDetectedApps}
+          />
+        )}
+
+        {activeTab === 'commands' && (
+          <CommandsView
+            mode={mode}
+            activeGame={activeGame}
+            games={games}
+            restrictedPackages={restrictedPackages}
+            settings={settings}
+          />
+        )}
+
+        {activeTab === 'research' && <ResearchView />}
+      </main>
+
+      {/* Quiet Footer */}
+      <footer className="hidden md:block border-t border-white/[0.06] py-6">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 text-xs text-slate-500">
+          <span>A2 Tune · Built for Redmi A2 (2 GB RAM · Helio G36 · 60 Hz LCD)</span>
+          <span>Optional DND notification toggle · No call blockers or floating app drawers</span>
+        </div>
+      </footer>
+
+      {/* Mobile Bottom Tab Bar (56px height, thumb-zone ergonomics, <15% total sticky with header) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed bottom-0 inset-x-0 z-30 h-14 pb-safe md:hidden bg-[#0B0D10]/95 backdrop-blur-md border-t border-white/[0.08]"
+      >
+        <div className="grid h-full grid-cols-5 items-center">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                  active ? 'text-white' : 'text-slate-400'
+                }`}
+              >
+                <Icon
+                  className="w-5 h-5"
+                  style={active ? { color: activeAccent } : undefined}
+                />
+                <span className="text-[10px] font-medium tracking-tight">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Active Game View with Auto-Boost Prompt & Vivo Left-Edge Swipe Sidebar */}
+      {launchedGame && (
+        <VivoGameOverlay
+          game={launchedGame}
+          mode={mode}
+          settings={settings}
+          bgApps={bgApps}
+          onToggleRestrictDuringGame={handleToggleRestrictDuringGame}
+          onStopBgApp={handleStopBgApp}
+          onStopMultipleBgApps={handleStopMultipleBgApps}
+          onOpenAppsManager={() => {
+            handleCloseGame();
+            setActiveTab('apps');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onSelectMode={handleSelectMode}
+          onUpdateSettings={handleUpdateSettings}
+          onClose={handleCloseGame}
+        />
+      )}
+    </div>
+  );
+}

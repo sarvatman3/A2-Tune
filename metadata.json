@@ -1,0 +1,6 @@
+{
+  "name": "A2 Tune",
+  "description": "Lightweight game booster and ADB tuning studio built specifically for Redmi A2 (2GB RAM) with Normal, Balanced, and Monster performance modes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

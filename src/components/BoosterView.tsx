@@ -1,0 +1,536 @@
+import { useState, type CSSProperties } from 'react';
+import { ArrowRight, Battery, BatteryCharging, Check, Clock, Copy, Play } from 'lucide-react';
+import { BoostModeId, GameEntry, RefreshTarget, TunerSettings } from '../types';
+import { DOWNSCALE_OPTIONS, MODE_ORDER, MODE_PROFILES, REDMI_A2_SPECS } from '../data/profiles';
+import { getPixelReductionPercent, getResolutionString } from '../utils/scriptBuilder';
+import { useDeviceTelemetry } from '../utils/useDeviceTelemetry';
+import { AllocationRing } from './AllocationRing';
+import { FramePacingCanvas } from './FramePacingCanvas';
+
+interface BoosterViewProps {
+  mode: BoostModeId;
+  boosterActive: boolean;
+  exitNotice: string | null;
+  onDismissExitNotice: () => void;
+  activeGame: GameEntry | null;
+  games: GameEntry[];
+  onSelectMode: (mode: BoostModeId) => void;
+  onSelectGame: (id: string) => void;
+  settings: TunerSettings;
+  onUpdateSettings: (patch: Partial<TunerSettings>) => void;
+  onCopyQuickScript: () => void;
+  copiedQuick: boolean;
+  onOpenCommands: () => void;
+  onOpenApps: () => void;
+  runningBgCount: number;
+  restrictedBgCount: number;
+  onLaunchGame: () => void;
+}
+
+const REFRESH_OPTIONS: { value: RefreshTarget; label: string; note: string }[] = [
+  { value: 30, label: '30 Hz', note: 'Coolest' },
+  { value: 45, label: '45 Hz', note: 'Steady' },
+  { value: 60, label: '60 Hz', note: 'Panel max' },
+];
+
+export function BoosterView({
+  mode,
+  boosterActive,
+  exitNotice,
+  onDismissExitNotice,
+  onSelectMode,
+  activeGame,
+  games,
+  onSelectGame,
+  settings,
+  onUpdateSettings,
+  onCopyQuickScript,
+  copiedQuick,
+  onOpenCommands,
+  onOpenApps,
+  runningBgCount,
+  restrictedBgCount,
+  onLaunchGame,
+}: BoosterViewProps) {
+  const [liveFps, setLiveFps] = useState<number>(settings.refreshTarget);
+  const telemetry = useDeviceTelemetry();
+  const profile = MODE_PROFILES[mode];
+  const totalRam = 2048;
+  const osPct = (profile.ramOsMb / totalRam) * 100;
+  const bgPct = (profile.ramBgMb / totalRam) * 100;
+  const gamePct = (profile.ramGameMb / totalRam) * 100;
+  const pixelSaved = getPixelReductionPercent(settings.downscaleFactor);
+
+  return (
+    <div className="space-y-8">
+      {exitNotice && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-4 rounded-2xl bg-[#13171D] border border-emerald-500/35 px-4 py-3 text-xs text-slate-200"
+        >
+          <span>{exitNotice}</span>
+          <button
+            type="button"
+            onClick={onDismissExitNotice}
+            className="text-slate-400 hover:text-white cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Compact Hero Header */}
+      <section className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+        <div>
+          <p className="text-xs font-medium text-slate-400">
+            {REDMI_A2_SPECS.device}
+            <span aria-hidden="true" className="mx-2 text-slate-600">·</span>
+            <span className={boosterActive ? profile.accentTextClass : 'text-slate-300'}>
+              {boosterActive ? `Booster active (${activeGame?.name})` : 'Booster inactive · Standby'}
+            </span>
+          </p>
+          <h1 className="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-white">
+            Three modes, zero bloat.
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm sm:text-base text-slate-400 leading-relaxed">
+            Booster stays inactive like normal until a library game opens. When a game closes, the booster turns inactive and restricted apps return to normal.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={onLaunchGame}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-[#0B0D10] transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+            style={{ backgroundColor: profile.accentHex }}
+          >
+            <Play className="w-4 h-4 fill-current" />
+            Launch {activeGame?.name ?? 'Game'}
+          </button>
+          <button
+            type="button"
+            onClick={onCopyQuickScript}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white/[0.07] px-4 py-2.5 text-sm font-medium text-slate-100 hover:bg-white/[0.12] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {copiedQuick ? (
+              <>
+                <Check className="w-4 h-4 text-emerald-400" />
+                Copied
+              </>
+            ) : (
+              <>
+                <Copy className="w-4 h-4" />
+                Copy script
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenCommands}
+            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.05] px-4 py-2.5 text-sm font-medium text-slate-300 hover:bg-white/[0.1] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Commands
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      </section>
+
+      {/* Primary Focal Anchor: 3-Mode Selector */}
+      <section aria-label="Performance mode selector">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {MODE_ORDER.map((id) => {
+            const m = MODE_PROFILES[id];
+            const isSelected = id === mode;
+
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onSelectMode(id)}
+                aria-pressed={isSelected}
+                className={`group relative flex flex-col justify-between rounded-2xl p-5 text-left transition-all duration-150 min-h-[144px] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                  isSelected
+                    ? `bg-[#181D25] border ${m.accentBorderClass}`
+                    : 'bg-[#13171D] border border-white/[0.07] hover:border-white/[0.16] hover:bg-[#161B22]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3 w-full">
+                  <div>
+                    <h2 className="text-xl font-semibold text-white tracking-tight">
+                      {m.label}
+                    </h2>
+                    <p className={`mt-0.5 text-xs font-medium ${isSelected ? m.accentTextClass : 'text-slate-400'}`}>
+                      {m.tagline}
+                    </p>
+                  </div>
+                  <span
+                    className={`font-mono text-xs font-medium tabular-nums ${
+                      isSelected ? m.accentTextClass : 'text-slate-500'
+                    }`}
+                  >
+                    {isSelected ? 'Selected' : 'Select'}
+                  </span>
+                </div>
+
+                <div className="mt-5 flex items-baseline justify-between gap-4 border-t border-white/[0.06] pt-3.5 w-full">
+                  <div className="flex items-baseline gap-4 font-mono tabular-nums">
+                    <div>
+                      <span className="text-[11px] text-slate-400 block">CPU</span>
+                      <span className="text-lg font-semibold text-white">{m.cpuPercent}%</span>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-slate-400 block">GPU</span>
+                      <span className="text-lg font-semibold text-white">{m.gpuPercent}%</span>
+                    </div>
+                  </div>
+                  <div className="text-right text-xs text-slate-400">
+                    <span className="block font-mono text-slate-200 tabular-nums">{m.refreshTarget} Hz</span>
+                    <span>{m.backgroundLabel}</span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Main Split Grid: Allocation + Controls */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
+        {/* Left: CPU / GPU Allocation & 2GB RAM Budget */}
+        <div className="lg:col-span-7 flex flex-col gap-6">
+          <div className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-6">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+              <h3 className="text-base font-semibold text-white">
+                {profile.label} mode hardware target
+              </h3>
+              <span className="text-xs text-slate-400">
+                Heat: {profile.thermalLevel} · Battery: {profile.batteryImpact}
+              </span>
+            </div>
+            <p className="mt-2 text-sm text-slate-400 leading-relaxed">
+              {profile.summary}
+            </p>
+
+            <div className="mt-7 grid grid-cols-1 gap-6 sm:grid-cols-3 py-2 items-center">
+              <div className="flex flex-col items-center gap-3">
+                <div className="flex h-[128px] w-[128px] flex-col items-center justify-center rounded-full border-[9px] border-white/[0.08] bg-[#0B0D10]/70 text-center">
+                  <span className="font-mono text-3xl font-semibold tabular-nums leading-none text-white">
+                    {liveFps}
+                  </span>
+                  <span className="mt-1 text-[11px] font-medium text-slate-400">
+                    Current FPS
+                  </span>
+                </div>
+                <div className="text-center">
+                  <p className="text-xs font-medium text-slate-200">Display pacing</p>
+                  <p className="mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
+                    Cap {settings.refreshTarget} Hz · 120 Hz touch
+                  </p>
+                </div>
+              </div>
+              <AllocationRing
+                label="CPU target"
+                sublabel="Helio G36 · 8× A53"
+                percent={profile.cpuPercent}
+                clockRange={profile.cpuClockEst}
+                accentHex={profile.accentHex}
+                accentTextClass={profile.accentTextClass}
+              />
+              <AllocationRing
+                label="GPU target"
+                sublabel="PowerVR GE8320"
+                percent={profile.gpuPercent}
+                clockRange={profile.gpuClockEst}
+                accentHex={profile.accentHex}
+                accentTextClass={profile.accentTextClass}
+              />
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-4 text-xs">
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#0B0D10]/70 border border-white/[0.06] px-3.5 py-2.5">
+                <span className="inline-flex items-center gap-1.5 text-slate-400">
+                  <Clock className="w-3.5 h-3.5 text-sky-400" />
+                  Current time
+                </span>
+                <span className="font-mono font-semibold text-white tabular-nums">
+                  {telemetry.timeLabel}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#0B0D10]/70 border border-white/[0.06] px-3.5 py-2.5">
+                <span className="inline-flex items-center gap-1.5 text-slate-400">
+                  {telemetry.batteryCharging ? (
+                    <BatteryCharging className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Battery className="w-3.5 h-3.5 text-emerald-400" />
+                  )}
+                  Battery
+                </span>
+                <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+                  {telemetry.batteryPercent !== null
+                    ? `${telemetry.batteryPercent}%${telemetry.batteryCharging ? ' · Charging' : ''}`
+                    : 'Via APK'}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-4 border-t border-white/[0.06] pt-4 text-xs text-slate-400 leading-relaxed">
+              Note: A browser cannot read or lock live Android kernel frequencies. These CPU/GPU targets drive the generated ADB commands—Android’s fixed performance mode, Game Mode priority, and render downscaling.
+            </div>
+          </div>
+
+          {/* 2GB RAM Budget Bar */}
+          <div className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-6">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+              <h3 className="text-base font-semibold text-white">
+                2 GB RAM budget estimate
+              </h3>
+              <span className="font-mono text-xs text-slate-300 tabular-nums">
+                {profile.ramGameMb} MB free for game
+              </span>
+            </div>
+
+            <div className="mt-4 flex h-4 w-full overflow-hidden rounded-full bg-[#0B0D10]">
+              <div
+                className="h-full bg-slate-600 transition-all duration-300"
+                style={{ width: `${osPct}%` }}
+                title={`Android Go OS: ${profile.ramOsMb} MB`}
+              />
+              <div
+                className="h-full bg-slate-400/50 transition-all duration-300"
+                style={{ width: `${bgPct}%` }}
+                title={`Background apps: ${profile.ramBgMb} MB`}
+              />
+              <div
+                className="h-full transition-all duration-300"
+                style={{ width: `${gamePct}%`, backgroundColor: profile.accentHex }}
+                title={`Game headroom: ${profile.ramGameMb} MB`}
+              />
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-4 text-xs">
+              <div>
+                <p className="text-slate-400">Android Go OS</p>
+                <p className="mt-0.5 font-mono text-sm font-medium text-slate-200 tabular-nums">
+                  {profile.ramOsMb} MB
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-400">Background</p>
+                <p className="mt-0.5 font-mono text-sm font-medium text-slate-200 tabular-nums">
+                  {profile.ramBgMb} MB
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-400">Game headroom</p>
+                <p className={`mt-0.5 font-mono text-sm font-medium tabular-nums ${profile.accentTextClass}`}>
+                  {profile.ramGameMb} MB
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Refresh Rate, Render Scale, Target Game & Pacing Canvas */}
+        <div className="lg:col-span-5 flex flex-col gap-6">
+          <div className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-6 space-y-6">
+            {/* Active Game Selector */}
+            <div>
+              <label htmlFor="active-game-select" className="block text-xs font-medium text-slate-400">
+                Target game package
+              </label>
+              <select
+                id="active-game-select"
+                value={activeGame?.id ?? ''}
+                onChange={(e) => onSelectGame(e.target.value)}
+                className="mt-2 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.1] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none cursor-pointer"
+              >
+                {games.map((g) => (
+                  <option key={g.id} value={g.id} className="bg-[#0B0D10] text-white">
+                    {g.name} ({g.packageName})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Refresh Rate Target */}
+            <div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xs font-medium text-slate-400">Refresh & FPS cap</span>
+                <span className="text-[11px] text-slate-400">60 Hz panel · 120 Hz touch</span>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-xl bg-[#0B0D10] p-1">
+                {REFRESH_OPTIONS.map((opt) => {
+                  const active = settings.refreshTarget === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => onUpdateSettings({ refreshTarget: opt.value })}
+                      className={`min-h-[44px] rounded-lg px-2 py-1.5 text-center transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#1F2630] text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <span className="block font-mono text-sm font-semibold tabular-nums">
+                        {opt.label}
+                      </span>
+                      <span className="block text-[10px] text-slate-400">{opt.note}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[11px] text-slate-400 leading-relaxed">
+                The Redmi A2 LCD physically caps at 60 Hz. Choosing 45 Hz reduces frame drops in heavy games without overheating.
+              </p>
+            </div>
+
+            {/* Resolution Downscale */}
+            <div>
+              <div className="flex items-baseline justify-between gap-2">
+                <label htmlFor="downscale-range" className="text-xs font-medium text-slate-400">
+                  Render resolution scale
+                </label>
+                <span className="font-mono text-xs text-slate-200 tabular-nums">
+                  {settings.downscaleFactor.toFixed(2)}× · {getResolutionString(settings.downscaleFactor)}
+                </span>
+              </div>
+              <input
+                id="downscale-range"
+                type="range"
+                min={0.6}
+                max={1.0}
+                step={0.05}
+                value={settings.downscaleFactor}
+                onChange={(e) => onUpdateSettings({ downscaleFactor: parseFloat(e.target.value) })}
+                className="tune-slider mt-3"
+                style={{ '--slider-accent': profile.accentHex } as CSSProperties}
+              />
+              <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
+                <span>0.60× Ultra-Light</span>
+                <span className={pixelSaved > 0 ? profile.accentTextClass : 'text-slate-400'}>
+                  {pixelSaved > 0 ? `${pixelSaved}% fewer pixels for GPU` : 'Native 720p'}
+                </span>
+                <span>1.00× Native</span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {DOWNSCALE_OPTIONS.map((preset) => (
+                  <button
+                    key={preset.factor}
+                    type="button"
+                    onClick={() => onUpdateSettings({ downscaleFactor: preset.factor })}
+                    className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-mono tabular-nums transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      Math.abs(settings.downscaleFactor - preset.factor) < 0.01
+                        ? 'bg-white/[0.14] text-white'
+                        : 'bg-white/[0.04] text-slate-400 hover:text-slate-200 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    {preset.factor.toFixed(2)}×
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Live real rAF frame pacing preview */}
+          <FramePacingCanvas
+            targetFps={settings.refreshTarget}
+            accentHex={profile.accentHex}
+            onFpsChange={setLiveFps}
+          />
+        </div>
+      </div>
+
+      {/* Focused Performance Toggles (Strictly No Bloat) */}
+      <section className="rounded-2xl bg-[#13171D] border border-white/[0.08] p-6">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+          <h3 className="text-base font-semibold text-white">
+            ADB performance switches
+          </h3>
+          <span className="text-xs text-slate-400">
+            Included automatically in your {profile.label} script
+          </span>
+        </div>
+
+        <div className="mt-5 divide-y divide-white/[0.06]">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between py-4 pt-1">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-slate-100">
+                Game-time background restriction ({restrictedBgCount} selected · {runningBgCount} running)
+              </p>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Only non-system apps you mark are blocked from running in background while a game is open, and return to normal automatically when closed.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenApps}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.08] px-4 py-2 text-xs font-medium text-white hover:bg-white/[0.14] transition-colors whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
+            >
+              Manage BG Apps
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {[
+            {
+              key: 'autoBoostOnLaunch' as const,
+              title: 'Auto-boost when opening added games',
+              desc: 'Automatically clears cache and shows the boost confirmation prompt on launch.',
+            },
+            {
+              key: 'blockNotificationsDnd' as const,
+              title: 'Block notifications (Do Not Disturb)',
+              desc: 'Turns Do Not Disturb ON when a game opens to block pop-ups, and turns it OFF automatically when closed.',
+            },
+            {
+              key: 'disableRamExtension' as const,
+              title: 'Disable Memory Extension (virtual RAM)',
+              desc: 'Turns off swap on slow 32 GB eMMC 5.1 storage to stop micro-stutters (reboot required once).',
+            },
+            {
+              key: 'forceGpuRendering' as const,
+              title: 'Force GPU 2D rendering',
+              desc: 'Shifts basic 2D drawing from Cortex-A53 cores onto the PowerVR GE8320.',
+            },
+            {
+              key: 'disableHwOverlays' as const,
+              title: 'Disable hardware overlays',
+              desc: 'Uses GPU compositing for steadier frame pacing while gaming (resets after reboot).',
+            },
+          ].map((item) => {
+            const enabled = settings[item.key];
+            return (
+              <div
+                key={item.key}
+                className="flex items-center justify-between gap-4 py-4 first:pt-1 last:pb-0"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-slate-100">{item.title}</p>
+                  <p className="mt-0.5 text-xs text-slate-400">{item.desc}</p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enabled}
+                  aria-label={item.title}
+                  onClick={() => onUpdateSettings({ [item.key]: !enabled })}
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    enabled ? '' : 'bg-white/[0.14]'
+                  }`}
+                  style={enabled ? { backgroundColor: profile.accentHex } : undefined}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 rounded-full bg-[#0B0D10] transition-transform duration-150 ${
+                      enabled ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}

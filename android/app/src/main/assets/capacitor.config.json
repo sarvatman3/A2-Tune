@@ -1,0 +1,9 @@
+{
+	"appId": "com.a2tune.booster",
+	"appName": "A2 Tune",
+	"webDir": "dist",
+	"android": {
+		"allowMixedContent": false,
+		"backgroundColor": "#0B0D10"
+	}
+}

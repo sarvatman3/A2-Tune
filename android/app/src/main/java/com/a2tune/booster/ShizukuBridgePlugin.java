@@ -1,0 +1,261 @@
+package com.a2tune.booster;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.provider.Settings;
+
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import org.json.JSONArray;
+
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
+
+import rikka.shizuku.Shizuku;
+
+@CapacitorPlugin(name = "ShizukuBridge")
+public class ShizukuBridgePlugin extends Plugin {
+
+    private static final int SHIZUKU_PERMISSION_REQUEST_CODE = 1001;
+    private static final Pattern SAFE_PKG = Pattern.compile("^[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+$");
+
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private PluginCall pendingPermissionCall;
+
+    private final Shizuku.OnRequestPermissionResultListener permissionResultListener =
+            (requestCode, grantResult) -> {
+                if (requestCode == SHIZUKU_PERMISSION_REQUEST_CODE && pendingPermissionCall != null) {
+                    boolean granted = grantResult == PackageManager.PERMISSION_GRANTED;
+                    JSObject res = new JSObject();
+                    res.put("granted", granted);
+                    if (granted) {
+                        executor.execute(() -> ShizukuHolder.ensureBound(getContext()));
+                    }
+                    pendingPermissionCall.resolve(res);
+                    pendingPermissionCall = null;
+                }
+            };
+
+    @Override
+    public void load() {
+        super.load();
+        Shizuku.addRequestPermissionResultListener(permissionResultListener);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        Shizuku.removeRequestPermissionResultListener(permissionResultListener);
+        executor.shutdownNow();
+        super.handleOnDestroy();
+    }
+
+    @PluginMethod
+    public void getStatus(PluginCall call) {
+        JSObject res = new JSObject();
+        boolean available = ShizukuHolder.isAvailable();
+        boolean granted = ShizukuHolder.hasPermission();
+        boolean overlayAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || Settings.canDrawOverlays(getContext());
+        SharedPreferences prefs = getContext().getSharedPreferences(
+                GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
+
+        res.put("shizukuAvailable", available);
+        res.put("shizukuGranted", granted);
+        res.put("overlayGranted", overlayAllowed);
+        res.put("watcherEnabled", prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false));
+        res.put("watcherRunning", GameWatcherService.isServiceRunning());
+        res.put("activeGamePackage", GameWatcherService.getCurrentActiveGamePkg());
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void requestPermission(PluginCall call) {
+        if (!ShizukuHolder.isAvailable()) {
+            call.reject("Shizuku service is not running. Open Shizuku and tap Start first.");
+            return;
+        }
+        if (ShizukuHolder.hasPermission()) {
+            JSObject res = new JSObject();
+            res.put("granted", true);
+            executor.execute(() -> ShizukuHolder.ensureBound(getContext()));
+            call.resolve(res);
+            return;
+        }
+        if (Shizuku.isPreV11()) {
+            call.reject("Shizuku version is too old (pre-v11). Please update Shizuku.");
+            return;
+        }
+        pendingPermissionCall = call;
+        Shizuku.requestPermission(SHIZUKU_PERMISSION_REQUEST_CODE);
+    }
+
+    @PluginMethod
+    public void grantOverlayViaShizuku(PluginCall call) {
+        if (!ShizukuHolder.hasPermission()) {
+            call.reject("Grant Shizuku permission first.");
+            return;
+        }
+        executor.execute(() -> {
+            String pkg = getContext().getPackageName();
+            String out = ShizukuHolder.exec(
+                    getContext(),
+                    "cmd appops set " + pkg + " SYSTEM_ALERT_WINDOW allow && "
+                            + "cmd appops set " + pkg + " GET_USAGE_STATS allow"
+            );
+            boolean overlayAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || Settings.canDrawOverlays(getContext());
+            JSObject res = new JSObject();
+            res.put("overlayGranted", overlayAllowed);
+            res.put("output", out);
+            call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void runCommand(PluginCall call) {
+        String cmd = call.getString("command");
+        if (cmd == null || cmd.trim().isEmpty()) {
+            call.reject("Missing command");
+            return;
+        }
+        if (!ShizukuHolder.hasPermission()) {
+            call.reject("Shizuku permission not granted.");
+            return;
+        }
+        executor.execute(() -> {
+            String output = ShizukuHolder.exec(getContext(), cmd);
+            JSObject res = new JSObject();
+            res.put("output", output);
+            res.put("ok", !output.startsWith("ERROR:"));
+            call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void listThirdPartyApps(PluginCall call) {
+        if (!ShizukuHolder.hasPermission()) {
+            call.reject("Shizuku permission not granted.");
+            return;
+        }
+        executor.execute(() -> {
+            String pkgsOut = ShizukuHolder.exec(getContext(), "pm list packages -3");
+            String psOut = ShizukuHolder.exec(getContext(), "ps -A -o ARGS=");
+
+            Set<String> runningProcs = new HashSet<>();
+            if (psOut != null) {
+                for (String line : psOut.split("\n")) {
+                    String token = line.trim().split("\\s+")[0];
+                    int colonIdx = token.indexOf(':');
+                    if (colonIdx > 0) {
+                        token = token.substring(0, colonIdx);
+                    }
+                    if (!token.isEmpty()) {
+                        runningProcs.add(token);
+                    }
+                }
+            }
+
+            JSArray apps = new JSArray();
+            if (pkgsOut != null && !pkgsOut.startsWith("ERROR:")) {
+                for (String line : pkgsOut.split("\n")) {
+                    String pkg = line.replace("package:", "").trim();
+                    if (!SAFE_PKG.matcher(pkg).matches()) continue;
+                    if (pkg.equals(getContext().getPackageName())) continue;
+                    JSObject item = new JSObject();
+                    item.put("packageName", pkg);
+                    item.put("running", runningProcs.contains(pkg));
+                    apps.put(item);
+                }
+            }
+
+            JSObject res = new JSObject();
+            res.put("apps", apps);
+            call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void syncConfig(PluginCall call) {
+        SharedPreferences.Editor ed = getContext()
+                .getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit();
+
+        JSArray lib = call.getArray("libraryPackages");
+        if (lib != null) {
+            ed.putString(GameWatcherService.KEY_LIBRARY_PACKAGES, sanitizePackageArray(lib).toString());
+        }
+        JSArray restricted = call.getArray("restrictedPackages");
+        if (restricted != null) {
+            ed.putString(GameWatcherService.KEY_RESTRICTED_PACKAGES, sanitizePackageArray(restricted).toString());
+        }
+
+        String mode = call.getString("mode", "balanced");
+        ed.putString(GameWatcherService.KEY_MODE, mode);
+
+        Double downscale = call.getDouble("downscaleFactor", 0.85);
+        ed.putFloat(GameWatcherService.KEY_DOWNSCALE, downscale.floatValue());
+
+        Integer refresh = call.getInt("refreshTarget", 45);
+        ed.putInt(GameWatcherService.KEY_REFRESH_TARGET, refresh != null ? refresh : 45);
+
+        Boolean forceGpu = call.getBoolean("forceGpuRendering", true);
+        ed.putBoolean(GameWatcherService.KEY_FORCE_GPU, Boolean.TRUE.equals(forceGpu));
+
+        Boolean disableHw = call.getBoolean("disableHwOverlays", false);
+        ed.putBoolean(GameWatcherService.KEY_DISABLE_HW_OVERLAYS, Boolean.TRUE.equals(disableHw));
+
+        Boolean blockDnd = call.getBoolean("blockNotificationsDnd", false);
+        ed.putBoolean(GameWatcherService.KEY_BLOCK_DND, Boolean.TRUE.equals(blockDnd));
+
+        ed.apply();
+
+        JSObject res = new JSObject();
+        res.put("synced", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void setWatcherEnabled(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        SharedPreferences prefs = getContext()
+                .getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean(GameWatcherService.KEY_WATCHER_ENABLED, enabled).apply();
+
+        Intent serviceIntent = new Intent(getContext(), GameWatcherService.class);
+        if (enabled) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                getContext().startForegroundService(serviceIntent);
+            } else {
+                getContext().startService(serviceIntent);
+            }
+        } else {
+            getContext().stopService(serviceIntent);
+        }
+
+        JSObject res = new JSObject();
+        res.put("watcherEnabled", enabled);
+        call.resolve(res);
+    }
+
+    private JSONArray sanitizePackageArray(JSArray arr) {
+        JSONArray clean = new JSONArray();
+        for (int i = 0; i < arr.length(); i++) {
+            String pkg = arr.optString(i, "").trim();
+            if (SAFE_PKG.matcher(pkg).matches()) {
+                clean.put(pkg);
+            }
+        }
+        return clean;
+    }
+}

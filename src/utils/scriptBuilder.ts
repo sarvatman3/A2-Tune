@@ -1,0 +1,290 @@
+import { BoostModeId, CommandItem, GameEntry, TunerSettings } from '../types';
+import { MODE_PROFILES } from '../data/profiles';
+
+export function buildDetectRunningNonSystemCommand(prefixAdb: boolean): string {
+  const inner = `for app in $(pm list packages -3 | sed 's/package://g'); do pidof "$app" >/dev/null && echo "$app"; done`;
+  return prefixAdb ? `adb shell '${inner}'` : inner;
+}
+
+export function buildStopSingleAppCommand(packageName: string, prefixAdb: boolean): string {
+  const inner = `if pm list packages -3 | grep -qx "package:${packageName}"; then cmd appops set "${packageName}" RUN_ANY_IN_BACKGROUND ignore; am set-standby-bucket "${packageName}" restricted; am force-stop "${packageName}"; fi`;
+  return prefixAdb ? `adb shell '${inner}'` : inner;
+}
+
+export function buildRestrictDuringGameCommand(packages: string[], prefixAdb: boolean): string {
+  if (packages.length === 0) return '';
+  const pkgList = packages.join(' ');
+  const inner = `THIRD_PARTY=$(pm list packages -3 | sed 's/package://g'); for app in ${pkgList}; do if echo "$THIRD_PARTY" | grep -qx "$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND ignore; am set-standby-bucket "$app" restricted; am force-stop "$app"; fi; done`;
+  return prefixAdb ? `adb shell '${inner}'` : inner;
+}
+
+export function buildRestoreSpecificAppsCommand(packages: string[], prefixAdb: boolean): string {
+  if (packages.length === 0) return '';
+  const pkgList = packages.join(' ');
+  const inner = `THIRD_PARTY=$(pm list packages -3 | sed 's/package://g'); for app in ${pkgList}; do if echo "$THIRD_PARTY" | grep -qx "$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND allow; am set-standby-bucket "$app" active; fi; done`;
+  return prefixAdb ? `adb shell '${inner}'` : inner;
+}
+
+export function buildRestoreNonSystemCommand(prefixAdb: boolean): string {
+  const inner = `for app in $(pm list packages -3 | sed 's/package://g'); do cmd appops set "$app" RUN_ANY_IN_BACKGROUND allow; am set-standby-bucket "$app" active; done`;
+  return prefixAdb ? `adb shell '${inner}'` : inner;
+}
+
+export function buildAutoLifecycleCommands(
+  mode: BoostModeId,
+  games: GameEntry[],
+  settings: TunerSettings,
+  restrictedPackages: string[],
+  prefixAdb: boolean,
+): CommandItem[] {
+  const profile = MODE_PROFILES[mode];
+  const libraryPackages = games.map((g) => g.packageName).join(' ');
+  const restrictedList = restrictedPackages.join(' ');
+  const scale = settings.downscaleFactor.toFixed(2);
+  const fps = settings.refreshTarget;
+
+  const activateSnippet = [
+    `cmd game mode ${profile.androidGameMode} "$ACTIVE_PKG"`,
+    `device_config put game_overlay "$ACTIVE_PKG" mode=${profile.androidOverlayMode},downscaleFactor=${scale},fps=${fps}`,
+    `cmd power set-fixed-performance-mode-enabled ${profile.fixedPerfMode ? 'true' : 'false'}`,
+    settings.blockNotificationsDnd
+      ? `cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1`
+      : '# Do Not Disturb notification blocking is OFF',
+    restrictedList
+      ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND ignore; am set-standby-bucket "$app" restricted; am force-stop "$app"; fi; done`
+      : '# No non-system apps selected for game-time restriction',
+  ].join('\n    ');
+
+  const deactivateSnippet = [
+    `cmd game mode standard "$ACTIVE_PKG"`,
+    `cmd power set-fixed-performance-mode-enabled false`,
+    settings.blockNotificationsDnd
+      ? `cmd notification set_dnd off 2>/dev/null || settings put global zen_mode 0`
+      : '# Do Not Disturb left untouched',
+    restrictedList
+      ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND allow; am set-standby-bucket "$app" active; fi; done`
+      : '# No restricted apps to restore',
+  ].join('\n    ');
+
+  const watcherBody = `LIBRARY_GAMES="${libraryPackages}"
+ACTIVE_PKG=""
+
+while true; do
+  TOP_PKG=$(dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" | sed -n 's/.* \\([a-zA-Z0-9._]*\\)\\/.*/\\1/p')
+  IS_GAME=0
+  for g in $LIBRARY_GAMES; do
+    if [ "$TOP_PKG" = "$g" ]; then IS_GAME=1; break; fi
+  done
+
+  if [ "$IS_GAME" = "1" ] && [ "$ACTIVE_PKG" != "$TOP_PKG" ]; then
+    ACTIVE_PKG="$TOP_PKG"
+    echo "[A2 Tune] Boost activated for $ACTIVE_PKG"
+    ${activateSnippet}
+  elif [ "$IS_GAME" = "0" ] && [ -n "$ACTIVE_PKG" ]; then
+    echo "[A2 Tune] $ACTIVE_PKG closed — booster inactive, restoring apps"
+    ${deactivateSnippet}
+    ACTIVE_PKG=""
+  fi
+  sleep 2
+done`;
+
+  return [
+    {
+      id: 'auto-watcher',
+      title: 'Auto-activate on library game open & restore on close',
+      purpose: `Watches for any of your ${games.length} library games opening. Activates ${profile.label} mode + restricts ${restrictedPackages.length} selected non-system app(s) while open, then deactivates the booster and returns those apps to normal when the game closes.`,
+      command: prefixAdb ? `adb shell '${watcherBody}'` : watcherBody,
+      safeToRevert: true,
+    },
+  ];
+}
+
+export function buildApplyCommands(
+  mode: BoostModeId,
+  game: GameEntry | null,
+  settings: TunerSettings,
+  prefixAdb: boolean,
+  restrictedPackages: string[] = [],
+): CommandItem[] {
+  const profile = MODE_PROFILES[mode];
+  const pkg = game?.packageName.trim() || 'com.dts.freefireth';
+  const prefix = prefixAdb ? 'adb shell ' : '';
+  const scale = settings.downscaleFactor.toFixed(2);
+  const fps = settings.refreshTarget;
+
+  const items: CommandItem[] = [
+    {
+      id: 'game-mode',
+      title: 'Android Game Mode profile',
+      purpose: `Sets ${pkg} to Android's "${profile.androidGameMode}" scheduling priority.`,
+      command: `${prefix}cmd game mode ${profile.androidGameMode} ${pkg}`,
+      safeToRevert: true,
+    },
+    {
+      id: 'game-overlay',
+      title: 'Resolution scale & FPS pacing',
+      purpose: `Renders ${pkg} at ${scale}× scale (${Math.round(720 * settings.downscaleFactor)}×${Math.round(1600 * settings.downscaleFactor)}) with a ${fps} FPS pacing cap.`,
+      command: `${prefix}device_config put game_overlay ${pkg} mode=${profile.androidOverlayMode},downscaleFactor=${scale},fps=${fps}`,
+      safeToRevert: true,
+    },
+    {
+      id: 'fixed-perf',
+      title: 'Thermal & clock ceiling',
+      purpose: profile.fixedPerfMode
+        ? 'Prevents aggressive CPU/GPU down-clocking to hold near-90% sustained headroom (Monster mode).'
+        : 'Restores adaptive power scaling so the Helio G36 stays cool and saves battery.',
+      command: `${prefix}cmd power set-fixed-performance-mode-enabled ${profile.fixedPerfMode ? 'true' : 'false'}`,
+      safeToRevert: true,
+    },
+  ];
+
+  if (restrictedPackages.length > 0) {
+    items.push({
+      id: 'restrict-selected',
+      title: `Restrict ${restrictedPackages.length} selected non-system app(s) while gaming`,
+      purpose:
+        'Forcibly blocks ONLY the specific third-party apps you marked in BG Apps from running in the background while the game is open (system apps untouched).',
+      command: buildRestrictDuringGameCommand(restrictedPackages, prefixAdb),
+      safeToRevert: true,
+    });
+  }
+
+  if (settings.forceGpuRendering) {
+    items.push({
+      id: 'force-gpu',
+      title: 'Force GPU 2D rendering',
+      purpose: 'Offloads UI drawing from the Cortex-A53 cores to the PowerVR GE8320.',
+      command: `${prefix}settings put global force_gpu_rendering 1`,
+      safeToRevert: true,
+    });
+  }
+
+  if (settings.disableHwOverlays) {
+    items.push({
+      id: 'hw-overlays',
+      title: 'Disable hardware overlays',
+      purpose: 'Uses GPU compositing for consistent frame timing (resets on reboot).',
+      command: `${prefix}settings put global disable_hw_overlays 1`,
+      safeToRevert: true,
+    });
+  }
+
+  if (settings.disableRamExtension) {
+    items.push({
+      id: 'ram-expand',
+      title: 'Disable Memory Extension (virtual RAM)',
+      purpose: 'Stops swap thrashing on slow 32 GB eMMC 5.1 storage so real LPDDR4X stays responsive.',
+      command: `${prefix}settings put global ram_expand_size 0`,
+      requiresReboot: true,
+      safeToRevert: true,
+    });
+  }
+
+  if (settings.blockNotificationsDnd) {
+    items.push({
+      id: 'dnd-on',
+      title: 'Block notifications (Do Not Disturb ON)',
+      purpose: 'Turns Do Not Disturb ON while the game is open to block pop-ups and alerts.',
+      command: `${prefix}cmd notification set_dnd on`,
+      safeToRevert: true,
+    });
+  }
+
+  return items;
+}
+
+export function buildRevertCommands(
+  game: GameEntry | null,
+  prefixAdb: boolean,
+  restrictedPackages: string[] = [],
+): CommandItem[] {
+  const pkg = game?.packageName.trim() || 'com.dts.freefireth';
+  const prefix = prefixAdb ? 'adb shell ' : '';
+
+  const items: CommandItem[] = [
+    {
+      id: 'rev-mode',
+      title: 'Deactivate Game Mode (return to normal)',
+      purpose: `Returns ${pkg} to standard Android scheduling when closed.`,
+      command: `${prefix}cmd game mode standard ${pkg}`,
+      safeToRevert: true,
+    },
+    {
+      id: 'rev-overlay',
+      title: 'Remove custom resolution overlay',
+      purpose: `Clears downscale and FPS overrides for ${pkg}.`,
+      command: `${prefix}device_config delete game_overlay ${pkg}`,
+      safeToRevert: true,
+    },
+    {
+      id: 'rev-perf',
+      title: 'Disable fixed performance mode',
+      purpose: 'Returns CPU/GPU thermal throttling to normal Android Go behavior.',
+      command: `${prefix}cmd power set-fixed-performance-mode-enabled false`,
+      safeToRevert: true,
+    },
+    {
+      id: 'rev-bg',
+      title:
+        restrictedPackages.length > 0
+          ? `Return ${restrictedPackages.length} restricted app(s) to normal`
+          : 'Restore background access for non-system apps',
+      purpose:
+        'Re-allows background execution and active standby state as soon as the game closes.',
+      command:
+        restrictedPackages.length > 0
+          ? buildRestoreSpecificAppsCommand(restrictedPackages, prefixAdb)
+          : buildRestoreNonSystemCommand(prefixAdb),
+      safeToRevert: true,
+    },
+    {
+      id: 'rev-dnd',
+      title: 'Unblock notifications (Do Not Disturb OFF)',
+      purpose: 'Turns Do Not Disturb OFF automatically when the game closes so notifications resume.',
+      command: `${prefix}cmd notification set_dnd off`,
+      safeToRevert: true,
+    },
+    {
+      id: 'rev-gpu',
+      title: 'Restore default GPU rendering & overlays',
+      purpose: 'Re-enables standard SurfaceFlinger compositing.',
+      command: `${prefix}settings put global force_gpu_rendering 0\n${prefix}settings put global disable_hw_overlays 0`,
+      safeToRevert: true,
+    },
+  ];
+
+  return items;
+}
+
+export function formatShellScript(
+  title: string,
+  commands: CommandItem[],
+  prefixAdb: boolean,
+): string {
+  const header = [
+    '#!/usr/bin/env sh',
+    `# A2 Tune — ${title}`,
+    '# Target: Redmi A2 (2GB RAM · Helio G36 · PowerVR GE8320 · 60Hz LCD)',
+    '# Safety: System apps are never touched.',
+    prefixAdb
+      ? '# Run from a computer with USB Debugging enabled.'
+      : '# Run directly on-device using Shizuku / Termux (no PC required).',
+    '',
+  ];
+
+  const body = commands.flatMap((item) => [
+    `# ${item.title}${item.requiresReboot ? ' (takes effect after reboot)' : ''}`,
+    item.command,
+    '',
+  ]);
+
+  return [...header, ...body].join('\n').trimEnd() + '\n';
+}
+
+export function getResolutionString(scale: number): string {
+  return `${Math.round(720 * scale)} × ${Math.round(1600 * scale)}`;
+}
+
+export function getPixelReductionPercent(scale: number): number {
+  return Math.round((1 - scale * scale) * 100);
+}

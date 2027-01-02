@@ -77,6 +77,7 @@ public final class WatcherConfigStore {
             obj.put(GameWatcherService.KEY_DISABLE_HW_OVERLAYS, prefs.getBoolean(GameWatcherService.KEY_DISABLE_HW_OVERLAYS, false));
             obj.put(GameWatcherService.KEY_BLOCK_DND, prefs.getBoolean(GameWatcherService.KEY_BLOCK_DND, false));
             obj.put(GameWatcherService.KEY_CLEAR_RAM_ON_BOOST, prefs.getBoolean(GameWatcherService.KEY_CLEAR_RAM_ON_BOOST, true));
+            obj.put(GameWatcherService.KEY_RAM_GUARD, prefs.getBoolean(GameWatcherService.KEY_RAM_GUARD, true));
             obj.put(GameWatcherService.KEY_SHOW_FPS, prefs.getBoolean(GameWatcherService.KEY_SHOW_FPS, true));
             obj.put(GameWatcherService.KEY_SHOW_RAM, prefs.getBoolean(GameWatcherService.KEY_SHOW_RAM, true));
             obj.put(GameWatcherService.KEY_SHOW_CPU_TEMP, prefs.getBoolean(GameWatcherService.KEY_SHOW_CPU_TEMP, true));
@@ -135,6 +136,9 @@ public final class WatcherConfigStore {
             }
             if (obj.has(GameWatcherService.KEY_CLEAR_RAM_ON_BOOST)) {
                 ed.putBoolean(GameWatcherService.KEY_CLEAR_RAM_ON_BOOST, obj.getBoolean(GameWatcherService.KEY_CLEAR_RAM_ON_BOOST));
+            }
+            if (obj.has(GameWatcherService.KEY_RAM_GUARD)) {
+                ed.putBoolean(GameWatcherService.KEY_RAM_GUARD, obj.getBoolean(GameWatcherService.KEY_RAM_GUARD));
             }
             if (obj.has(GameWatcherService.KEY_SHOW_FPS)) {
                 ed.putBoolean(GameWatcherService.KEY_SHOW_FPS, obj.getBoolean(GameWatcherService.KEY_SHOW_FPS));

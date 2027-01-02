@@ -1,0 +1,7 @@
+Fix these A2 Tune v2.5 runtime issues captured on my device:
+Device: Xiaomi 23028RN4DH | Android 13 (SDK 33)
+State: Mode=balanced | FreeRAM=726 MB | Shizuku=granted | always_finish_activities=0 | Game=none
+
+1. [HALFWAY_STOP_WATCHER_DIED @ 2027-01-02 15:48:17] Watcher process restarted while com.garena.game.ffi had been active
+   Detail: On restart topPkg=com.a2tune.booster, gameAlive=false, shizuku=true
+   Snapshot: Shizuku=true, FreeRAM=740MB, DontKeep=0, Mode=balanced

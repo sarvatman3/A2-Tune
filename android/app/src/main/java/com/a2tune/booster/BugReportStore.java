@@ -114,7 +114,7 @@ public final class BugReportStore {
     public static synchronized String buildPastePrompt(Context ctx, String mode, String activeGamePkg) {
         JSONArray list = readJsonArray(ctx);
         StringBuilder sb = new StringBuilder();
-        sb.append("Fix these A2 Tune v2.5 runtime issues captured on my device:\n");
+        sb.append("Fix these A2 Tune v2.6 runtime issues captured on my device:\n");
         sb.append("Device: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
                 .append(" | Android ").append(Build.VERSION.RELEASE)
                 .append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
@@ -148,7 +148,7 @@ public final class BugReportStore {
 
     public static synchronized String exportReportToDownloads(Context ctx, String mode, String activeGamePkg) {
         String content = buildPastePrompt(ctx, mode, activeGamePkg) + "\n";
-        String fileName = "A2Tune_BugReport_v2.5.txt";
+        String fileName = "A2Tune_BugReport_v2.6.txt";
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
                 ContentResolver cr = ctx.getContentResolver();

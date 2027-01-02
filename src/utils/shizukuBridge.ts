@@ -14,6 +14,9 @@ export interface ShizukuStatus {
   watcherEnabled: boolean;
   watcherRunning: boolean;
   activeGamePackage: string | null;
+  mode?: BoostModeId;
+  downscaleFactor?: number;
+  ramGuardEnabled?: boolean;
 }
 
 export interface LiveDeviceMetrics {
@@ -163,6 +166,7 @@ interface ShizukuBridgeNativePlugin {
     disableHwOverlays: boolean;
     blockNotificationsDnd: boolean;
     clearRamOnBoost: boolean;
+    ramGuardEnabled: boolean;
     showFps: boolean;
     showRam: boolean;
     showCpuTemp: boolean;
@@ -435,6 +439,7 @@ export async function syncNativeBoosterConfig(params: {
     disableHwOverlays: params.settings.disableHwOverlays,
     blockNotificationsDnd: params.settings.blockNotificationsDnd,
     clearRamOnBoost: params.settings.clearRamOnBoost ?? true,
+    ramGuardEnabled: params.settings.ramGuardEnabled ?? true,
     showFps: params.settings.showFps,
     showRam: params.settings.showRam,
     showCpuTemp: params.settings.showCpuTemp,
@@ -465,7 +470,7 @@ export async function getBugReportsNative(): Promise<BugReportsResponse> {
   if (!isNativeAndroid()) {
     return {
       reports: [],
-      pastePrompt: 'Web preview mode — runtime failure logs are captured on Android in A2 Tune v2.5.',
+      pastePrompt: 'Web preview mode — runtime failure logs are captured on Android in A2 Tune v2.6.',
     };
   }
   try {
@@ -480,7 +485,7 @@ export async function exportBugReportFileNative(): Promise<ExportBugReportResult
     return {
       saved: false,
       path: '',
-      pastePrompt: 'Web preview mode — runtime failure logs are exported to Downloads/A2Tune_BugReport_v2.5.txt on Android.',
+      pastePrompt: 'Web preview mode — runtime failure logs are exported to Downloads/A2Tune_BugReport_v2.6.txt on Android.',
     };
   }
   return ShizukuBridgeNative.exportBugReportFile();

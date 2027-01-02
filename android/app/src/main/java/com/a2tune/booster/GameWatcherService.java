@@ -3,6 +3,7 @@ package com.a2tune.booster;
 import android.app.ActivityManager;
 import android.app.AlarmManager;
 import android.app.AppOpsManager;
+import android.app.ApplicationExitInfo;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -20,6 +21,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -86,6 +88,7 @@ public class GameWatcherService extends Service {
     public static final String KEY_DISABLE_HW_OVERLAYS = "disable_hw_overlays";
     public static final String KEY_BLOCK_DND = "block_notifications_dnd";
     public static final String KEY_CLEAR_RAM_ON_BOOST = "clear_ram_on_boost";
+    public static final String KEY_RAM_GUARD = "ram_guard_enabled";
     public static final String KEY_SHOW_FPS = "show_fps";
     public static final String KEY_SHOW_RAM = "show_ram";
     public static final String KEY_SHOW_CPU_TEMP = "show_cpu_temp";
@@ -179,6 +182,15 @@ public class GameWatcherService extends Service {
     private String lastTopNonGameCandidate = null;
     private boolean bgServicesExpanded = false;
     private LinearLayout bgServicesContainer = null;
+    private TextView ramGuardToggleView = null;
+    private volatile boolean startupRecoveryDone = false;
+    private volatile long lastRamGuardCheckMs = 0L;
+    private volatile long lastRamGuardTriggerMs = 0L;
+    private volatile boolean ramGuardRunning = false;
+    private volatile long ramGuardSessionFreedMb = 0L;
+    private static final long RAM_GUARD_THRESHOLD_MB = 420L;
+    private static final long RAM_GUARD_CHECK_INTERVAL_MS = 10_000L;
+    private static final long RAM_GUARD_COOLDOWN_MS = 25_000L;
 
     public static boolean isServiceRunning() {
         return running;
@@ -192,99 +204,195 @@ public class GameWatcherService extends Service {
     public void onCreate() {
         super.onCreate();
         running = true;
+        startupRecoveryDone = false;
         WatcherConfigStore.applyFileToPrefs(this, prefs());
         lastConfigFileMod = WatcherConfigStore.getConfigLastModified(this);
         final WatcherConfigStore.WatcherRuntimeState prevRt = WatcherConfigStore.readRuntimeState(this);
-        final boolean recentActiveSession = prevRt.activeGamePkg != null
-                && (System.currentTimeMillis() - prevRt.updatedAtMs) < 120_000L;
-        WatcherConfigStore.writeRuntimeState(
-                this,
-                true,
-                recentActiveSession ? prevRt.activeGamePkg : currentActiveGamePkg
-        );
+        final long sessionAgeMs = prevRt.updatedAtMs > 0L
+                ? Math.max(0L, System.currentTimeMillis() - prevRt.updatedAtMs)
+                : Long.MAX_VALUE;
+        final boolean recentActiveSession = prevRt.activeGamePkg != null && sessionAgeMs < 120_000L;
 
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         createNotificationChannel();
-        startForeground(
-                NOTIFICATION_ID,
-                buildNotification(recentActiveSession
-                        ? "Booster active · " + prevRt.activeGamePkg
-                        : "Standby · Booster ready")
+        startForegroundCompat(
+                recentActiveSession
+                        ? "Checking session · " + prevRt.activeGamePkg
+                        : "Standby · Booster ready"
         );
+        // Mark :watcher alive immediately while recovery determines whether a game is still running
+        WatcherConfigStore.writeRuntimeState(this, true, currentActiveGamePkg);
+        lastRuntimeHeartbeatMs = System.currentTimeMillis();
 
         workerExecutor = Executors.newSingleThreadExecutor();
         ShizukuHolder.prewarmAsync(this);
         workerExecutor.execute(() -> {
-            ensureSelfWhitelistedOnce();
-            boolean hasShizuku = ShizukuHolder.hasPermission(this);
-            Set<String> library = getCachedLibrarySet();
-            String topPkg = getTopForegroundPackage();
+            try {
+                ensureSelfWhitelistedOnce();
+                boolean hasShizuku = ShizukuHolder.hasPermission(this);
+                Set<String> library = getCachedLibrarySet();
+                String topPkg = getTopForegroundPackage();
 
-            // Check if :watcher was restarted by Android 13 Go LMK while the game is still running
-            String reattachPkg = null;
-            if (isLibraryGame(topPkg, library)) {
-                reattachPkg = topPkg;
-            } else if (recentActiveSession
-                    && isLibraryGame(prevRt.activeGamePkg, library)
-                    && isGameProcessStillAlive(prevRt.activeGamePkg)
-                    && (topPkg == null
-                    || isTransientInGamePackage(topPkg)
-                    || isSameGameFamily(topPkg, prevRt.activeGamePkg))) {
-                reattachPkg = prevRt.activeGamePkg;
-            }
-
-            if (reattachPkg != null) {
-                currentActiveGamePkg = reattachPkg;
-                lastBoostedGamePkg = reattachPkg;
-                lastUsageForegroundPkg = reattachPkg;
-                lastUsagePkgPaused = false;
-                gameActivatedElapsedMs = SystemClock.elapsedRealtime();
-                WatcherConfigStore.writeRuntimeState(this, true, reattachPkg);
-                BugReportStore.recordBug(
-                        this,
-                        "HALFWAY_STOP_LMK_RECOVERED",
-                        "Watcher restarted by Android Go LMK mid-game and re-attached",
-                        "Re-attached to " + reattachPkg + " (topPkg=" + topPkg + ", shizuku=" + hasShizuku + ")",
-                        prefs().getString(KEY_MODE, "balanced"),
-                        reattachPkg
-                );
-                updateNotification("Booster active · " + reattachPkg);
-                mainHandler.post(this::attachEdgeHandle);
-                if (!prefs().getBoolean(KEY_FOCUS_APPLIED, false)
-                        || (hasShizuku && !prefs().getBoolean(KEY_FOCUS_WELLBEING_TOGGLED, false))) {
-                    Set<String> protectedSet = buildCoreProtectedSet(
-                            new HashSet<>(readStringArrayPref(KEY_PROTECTED_PACKAGES)),
-                            reattachPkg
-                    );
-                    enableFocusModeAuto(reattachPkg, protectedSet, readStringArrayPref(KEY_RESTRICTED_PACKAGES), hasShizuku);
+                // Check if :watcher was restarted by Android 13 Go LMK while the game is still running
+                String reattachPkg = null;
+                if (isLibraryGame(topPkg, library)) {
+                    reattachPkg = topPkg;
+                } else if (recentActiveSession
+                        && isLibraryGame(prevRt.activeGamePkg, library)
+                        && isGameProcessStillAlive(prevRt.activeGamePkg)
+                        && (topPkg == null
+                        || isTransientInGamePackage(topPkg)
+                        || isSameGameFamily(topPkg, prevRt.activeGamePkg))) {
+                    reattachPkg = prevRt.activeGamePkg;
                 }
-            } else if (currentActiveGamePkg == null) {
-                if (recentActiveSession && prevRt.activeGamePkg != null) {
+
+                String exitInfoSummary = describeLastWatcherExitReason();
+                long ageSec = sessionAgeMs < Long.MAX_VALUE ? (sessionAgeMs / 1000L) : -1L;
+
+                if (reattachPkg != null) {
+                    currentActiveGamePkg = reattachPkg;
+                    lastBoostedGamePkg = reattachPkg;
+                    lastUsageForegroundPkg = reattachPkg;
+                    lastUsagePkgPaused = false;
+                    gameActivatedElapsedMs = SystemClock.elapsedRealtime();
+                    WatcherConfigStore.writeRuntimeState(this, true, reattachPkg);
                     BugReportStore.recordBug(
                             this,
-                            "HALFWAY_STOP_WATCHER_DIED",
-                            "Watcher process restarted while " + prevRt.activeGamePkg + " had been active",
-                            "On restart topPkg=" + topPkg + ", gameAlive=" + isGameProcessStillAlive(prevRt.activeGamePkg)
-                                    + ", shizuku=" + hasShizuku,
+                            "HALFWAY_STOP_LMK_RECOVERED",
+                            "Watcher restarted by Android Go LMK mid-game and re-attached",
+                            "Re-attached to " + reattachPkg + " (topPkg=" + topPkg + ", shizuku=" + hasShizuku
+                                    + ", age=" + ageSec + "s, " + exitInfoSummary + ")",
                             prefs().getString(KEY_MODE, "balanced"),
-                            prevRt.activeGamePkg
+                            reattachPkg
                     );
+                    updateNotification("Booster active · " + reattachPkg);
+                    mainHandler.post(this::attachEdgeHandle);
+                    if (!prefs().getBoolean(KEY_FOCUS_APPLIED, false)
+                            || (hasShizuku && !prefs().getBoolean(KEY_FOCUS_WELLBEING_TOGGLED, false))) {
+                        Set<String> protectedSet = buildCoreProtectedSet(
+                                new HashSet<>(readStringArrayPref(KEY_PROTECTED_PACKAGES)),
+                                reattachPkg
+                        );
+                        enableFocusModeAuto(reattachPkg, protectedSet, readStringArrayPref(KEY_RESTRICTED_PACKAGES), hasShizuku);
+                    }
+                } else if (currentActiveGamePkg == null) {
+                    if (recentActiveSession && prevRt.activeGamePkg != null) {
+                        boolean gameAlive = isGameProcessStillAlive(prevRt.activeGamePkg);
+                        boolean userReturnedToApp = getPackageName().equals(topPkg);
+                        boolean cleanExitReason = exitInfoSummary.contains("exit=EXIT_SELF")
+                                || exitInfoSummary.contains("exit=USER_REQUESTED");
+                        if (gameAlive || !cleanExitReason || !userReturnedToApp || ageSec < 30L) {
+                            BugReportStore.recordBug(
+                                    this,
+                                    "HALFWAY_STOP_WATCHER_DIED",
+                                    "Watcher process restarted while " + prevRt.activeGamePkg + " had been active",
+                                    "On restart topPkg=" + topPkg + ", gameAlive=" + gameAlive
+                                            + ", shizuku=" + hasShizuku + ", age=" + ageSec + "s, " + exitInfoSummary,
+                                    prefs().getString(KEY_MODE, "balanced"),
+                                    prevRt.activeGamePkg
+                            );
+                        }
+                    }
+                    WatcherConfigStore.writeRuntimeState(this, true, null);
+                    updateNotification("Standby · Booster ready");
+                    String currentMode = prefs().getString(KEY_MODE, "balanced");
+                    if (prefs().getBoolean(KEY_MONSTER_APPLIED, false) && !"monster".equals(currentMode)) {
+                        restoreMonsterActivityAndSyncTweaks(hasShizuku);
+                    }
+                    if (prefs().getBoolean(KEY_FOCUS_APPLIED, false)) {
+                        disableFocusModeAuto(hasShizuku);
+                    }
                 }
-                WatcherConfigStore.writeRuntimeState(this, true, null);
-                String currentMode = prefs().getString(KEY_MODE, "balanced");
-                if (prefs().getBoolean(KEY_MONSTER_APPLIED, false) && !"monster".equals(currentMode)) {
-                    restoreMonsterActivityAndSyncTweaks(hasShizuku);
-                }
-                if (prefs().getBoolean(KEY_FOCUS_APPLIED, false)) {
-                    disableFocusModeAuto(hasShizuku);
-                }
+            } finally {
+                startupRecoveryDone = true;
             }
         });
 
-        armWatchdogAlarm(45_000L);
+        armWatchdogAlarm(50_000L);
         WatcherKeepAliveJobService.schedulePeriodic(this);
         scheduler = Executors.newSingleThreadScheduledExecutor();
-        scheduler.scheduleWithFixedDelay(this::pollForegroundGame, 350, 650, TimeUnit.MILLISECONDS);
+        scheduler.scheduleWithFixedDelay(this::pollForegroundGame, 500, 750, TimeUnit.MILLISECONDS);
+    }
+
+    private void startForegroundCompat(String text) {
+        Notification notification = buildNotification(text);
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (Throwable ignored) {
+            try {
+                startForeground(NOTIFICATION_ID, notification);
+            } catch (Throwable ignored2) {
+            }
+        }
+    }
+
+    private String describeLastWatcherExitReason() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return "exit=UNAVAILABLE(SDK<30)";
+        }
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) {
+                return "exit=NO_AM";
+            }
+            List<ApplicationExitInfo> reasons = am.getHistoricalProcessExitReasons(getPackageName(), 0, 8);
+            if (reasons == null || reasons.isEmpty()) {
+                return "exit=NONE";
+            }
+            String watcherProc = getPackageName() + ":watcher";
+            ApplicationExitInfo match = null;
+            for (ApplicationExitInfo info : reasons) {
+                if (info == null) continue;
+                String pn = info.getProcessName();
+                if (watcherProc.equals(pn) || (pn != null && pn.endsWith(":watcher"))) {
+                    match = info;
+                    break;
+                }
+            }
+            if (match == null) {
+                match = reasons.get(0);
+            }
+            String reasonLabel = mapExitReasonCode(match.getReason());
+            long pssMb = match.getPss() / 1024L;
+            long rssMb = match.getRss() / 1024L;
+            String desc = match.getDescription();
+            if (desc != null) {
+                desc = desc.replace('\n', ' ').trim();
+                if (desc.length() > 64) {
+                    desc = desc.substring(0, 64);
+                }
+            }
+            return "exit=" + reasonLabel
+                    + "(pss=" + pssMb + "MB,rss=" + rssMb + "MB"
+                    + (desc != null && !desc.isEmpty() ? ",desc=" + desc : "")
+                    + ")";
+        } catch (Throwable t) {
+            return "exit=ERR(" + t.getClass().getSimpleName() + ")";
+        }
+    }
+
+    private static String mapExitReasonCode(int reason) {
+        switch (reason) {
+            case ApplicationExitInfo.REASON_EXIT_SELF: return "EXIT_SELF";
+            case ApplicationExitInfo.REASON_SIGNALED: return "SIGNALED";
+            case ApplicationExitInfo.REASON_LOW_MEMORY: return "LOW_MEMORY";
+            case ApplicationExitInfo.REASON_CRASH: return "CRASH";
+            case ApplicationExitInfo.REASON_CRASH_NATIVE: return "CRASH_NATIVE";
+            case ApplicationExitInfo.REASON_ANR: return "ANR";
+            case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE: return "INIT_FAILURE";
+            case ApplicationExitInfo.REASON_PERMISSION_CHANGE: return "PERM_CHANGE";
+            case ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE: return "EXCESSIVE_RESOURCE";
+            case ApplicationExitInfo.REASON_USER_REQUESTED: return "USER_REQUESTED";
+            case ApplicationExitInfo.REASON_USER_STOPPED: return "USER_STOPPED";
+            case ApplicationExitInfo.REASON_DEPENDENCY_DIED: return "DEPENDENCY_DIED";
+            case ApplicationExitInfo.REASON_OTHER: return "OTHER";
+            case 14: return "FREEZER";
+            default: return "UNKNOWN_" + reason;
+        }
     }
 
     @Override
@@ -351,6 +459,14 @@ public class GameWatcherService extends Service {
         super.onTrimMemory(level);
         // Do NOT clear lastUsageForegroundPkg here: Android 13 Go Edition fires TRIM_MEMORY_RUNNING_LOW
         // continuously while Free Fire runs on 2 GB RAM, and clearing foreground tracking triggers false exits.
+        if (!sidebarVisible && bgServicesContainer != null) {
+            mainHandler.post(() -> {
+                if (!sidebarVisible && bgServicesContainer != null) {
+                    bgServicesContainer.removeAllViews();
+                    bgServicesContainer = null;
+                }
+            });
+        }
     }
 
     @Override
@@ -614,22 +730,29 @@ public class GameWatcherService extends Service {
         }
         if (ShizukuHolder.hasPermission(this)) {
             String pid = ShizukuHolder.exec(this, "pidof " + pkg + " 2>/dev/null");
-            return pid != null && !pid.trim().isEmpty() && !pid.startsWith("ERROR:");
+            if (pid == null || pid.startsWith("ERROR:") || pid.contains("[timeout")) {
+                // During 100% CPU/GPU loading spikes pidof may stall/timeout; never falsely treat game as dead
+                return true;
+            }
+            return !pid.trim().isEmpty();
         }
         return true;
     }
 
     private void pollForegroundGame() {
         try {
+            if (!startupRecoveryDone) {
+                return;
+            }
             long nowMs = System.currentTimeMillis();
             if ((nowMs - lastRuntimeHeartbeatMs) >= 6_000L) {
                 lastRuntimeHeartbeatMs = nowMs;
                 WatcherConfigStore.writeRuntimeState(this, true, currentActiveGamePkg);
             }
-            long watchdogIntervalMs = currentActiveGamePkg != null ? 10_000L : 25_000L;
+            long watchdogIntervalMs = currentActiveGamePkg != null ? 20_000L : 35_000L;
             if ((nowMs - lastWatchdogRefreshMs) >= watchdogIntervalMs) {
                 lastWatchdogRefreshMs = nowMs;
-                armWatchdogAlarm(currentActiveGamePkg != null ? 12_000L : 35_000L);
+                armWatchdogAlarm(currentActiveGamePkg != null ? 28_000L : 50_000L);
             }
             long mod = WatcherConfigStore.getConfigLastModified(this);
             if (mod > 0L && mod != lastConfigFileMod) {
@@ -638,6 +761,20 @@ public class GameWatcherService extends Service {
             }
             if (!isWatcherActive()) {
                 return;
+            }
+            if (currentActiveGamePkg != null
+                    && !ramGuardRunning
+                    && prefs().getBoolean(KEY_RAM_GUARD, true)
+                    && (nowMs - lastRamGuardCheckMs) >= RAM_GUARD_CHECK_INTERVAL_MS) {
+                lastRamGuardCheckMs = nowMs;
+                long availMb = getAvailableRamBytes() / (1024L * 1024L);
+                if (availMb > 0L
+                        && availMb < RAM_GUARD_THRESHOLD_MB
+                        && (nowMs - lastRamGuardTriggerMs) >= RAM_GUARD_COOLDOWN_MS) {
+                    lastRamGuardTriggerMs = nowMs;
+                    final String guardGamePkg = currentActiveGamePkg;
+                    runWorker(() -> runRamGuardSweep(guardGamePkg));
+                }
             }
             if (togglingFocusTile) {
                 exitConfirmPolls = 0;
@@ -793,6 +930,7 @@ public class GameWatcherService extends Service {
         lastBoostedGamePkg = null;
         exitConfirmPolls = 0;
         nullInGamePolls = 0;
+        ramGuardSessionFreedMb = 0L;
         WatcherConfigStore.writeRuntimeState(this, true, null);
         showDeactivatedPrompt(previousGame);
         updateNotification("Standby · Booster ready");
@@ -852,7 +990,9 @@ public class GameWatcherService extends Service {
                         + "cmd appops set " + pkg + " ACCESS_NOTIFICATIONS allow 2>/dev/null; "
                         + "cmd appops set " + pkg + " ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null; "
                         + "cmd appops set " + pkg + " WRITE_SECURE_SETTINGS allow 2>/dev/null; "
+                        + "cmd appops set " + pkg + " 10008 allow 2>/dev/null; "
                         + "pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS 2>/dev/null; "
+                        + "pm grant " + pkg + " android.permission.POST_NOTIFICATIONS 2>/dev/null; "
                         + "cmd notification allow_dnd " + pkg + " 2>/dev/null; "
                         + "am set-inactive " + pkg + " false 2>/dev/null; "
                         + "am set-standby-bucket " + pkg + " active 2>/dev/null; "
@@ -1010,7 +1150,7 @@ public class GameWatcherService extends Service {
         }
 
         // Verify strictly via topResumedActivity= / mFocusedApp= (never mLastResumedActivity!) when paused or empty
-        long cooldownMs = (lastUsagePkgPaused || lastUsageForegroundPkg == null) ? 450L : 2000L;
+        long cooldownMs = (lastUsagePkgPaused || lastUsageForegroundPkg == null) ? 1500L : 3500L;
         if (ShizukuHolder.hasPermission(this)
                 && !togglingFocusTile
                 && (lastUsagePkgPaused || lastUsageForegroundPkg == null)
@@ -1432,8 +1572,6 @@ public class GameWatcherService extends Service {
             }
 
             StringBuilder sh = new StringBuilder();
-            sh.append("pm trim-caches 9223372036854775807 2>/dev/null; ");
-            sh.append("cmd package trim-caches 9223372036854775807 2>/dev/null; ");
             if (runPerAppClearCache) {
                 sh.append("PM_HELP=$(pm help 2>&1); ");
                 sh.append("HAS_CACHE_ONLY=0; case \"$PM_HELP\" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; ");
@@ -1465,7 +1603,8 @@ public class GameWatcherService extends Service {
                 sh.append("done; ");
             }
 
-            sh.append("pm trim-caches 9223372036854775807 2>/dev/null; ");
+            // Single trim-caches call to avoid spiking system_server RAM/I/O while Free Fire loads on 2 GB Go Edition
+            sh.append("(pm trim-caches 9223372036854775807 2>/dev/null || cmd package trim-caches 9223372036854775807 2>/dev/null); ");
             sh.append("echo \"A2_CACHE_ONLY=$HAS_CACHE_ONLY\"");
 
             String out = ShizukuHolder.exec(this, sh.toString());
@@ -2091,19 +2230,28 @@ public class GameWatcherService extends Service {
                             });
                         }
 
-                        Set<String> thirdParty = shizukuNow ? fetchThirdPartyPackages() : fetchNonSystemPackagesNoShizuku();
+                        long freeRamBytesNow = getAvailableRamBytes();
+                        int liveCpuNow = readRealCpuUsageRaw();
+                        boolean underHeavyLoad = (liveCpuNow >= 92)
+                                || (freeRamBytesNow > 0L && freeRamBytesNow < 340L * 1024L * 1024L);
+
+                        Set<String> thirdParty = (!underHeavyLoad && shizukuNow)
+                                ? fetchThirdPartyPackages()
+                                : fetchNonSystemPackagesNoShizuku();
                         if (thirdParty.isEmpty()) {
                             thirdParty = fetchNonSystemPackagesNoShizuku();
                         }
 
+                        // During 100% CPU/GPU loading spikes or <340 MB RAM on Android 13 Go, skip heavy pm/shell
+                        // cache-trim bursts so system_server/lmkd doesn't kill :watcher mid-load.
                         CleanupSummary cleanup = runUnifiedCacheAndRamCleanup(
                                 thirdParty,
                                 protectedSet,
                                 restricted,
                                 gamePkg,
-                                shizukuNow,
+                                shizukuNow && !underHeavyLoad,
                                 clearRam,
-                                true,
+                                !underHeavyLoad,
                                 true,
                                 false
                         );
@@ -2181,7 +2329,7 @@ public class GameWatcherService extends Service {
                     } finally {
                         releaseWakeLock(postWl);
                     }
-                }), 3200L, TimeUnit.MILLISECONDS);
+                }), 4500L, TimeUnit.MILLISECONDS);
             }
         } finally {
             releaseWakeLock(wl);
@@ -2951,14 +3099,13 @@ public class GameWatcherService extends Service {
             );
             btn.setOnClickListener(v -> {
                 final int maxHz = getMaxSupportedRefreshRate();
-                prefs().edit().putString(KEY_MODE, m).putInt(KEY_REFRESH_TARGET, maxHz).apply();
-                if ("monster".equals(m)) {
-                    prefs().edit().putFloat(KEY_DOWNSCALE, 0.70f).apply();
-                } else if ("balanced".equals(m)) {
-                    prefs().edit().putFloat(KEY_DOWNSCALE, 0.85f).apply();
-                } else {
-                    prefs().edit().putFloat(KEY_DOWNSCALE, 1.00f).apply();
-                }
+                float nextScale = "monster".equals(m) ? 0.70f : ("balanced".equals(m) ? 0.85f : 1.00f);
+                prefs().edit()
+                        .putString(KEY_MODE, m)
+                        .putInt(KEY_REFRESH_TARGET, maxHz)
+                        .putFloat(KEY_DOWNSCALE, nextScale)
+                        .commit();
+                WatcherConfigStore.syncPrefsToFile(GameWatcherService.this, prefs());
                 final String activePkg = currentActiveGamePkg;
                 if (activePkg != null) {
                     runWorker(() -> activateGameMode(activePkg));
@@ -3099,6 +3246,39 @@ public class GameWatcherService extends Service {
         addSectionLabel(panel, "Quick Tools");
         panel.addView(tilesRow);
 
+        boolean ramGuardOn = prefs().getBoolean(KEY_RAM_GUARD, true);
+        ramGuardToggleView = makeActionButton(
+                formatRamGuardLabel(ramGuardOn),
+                ramGuardOn ? "#0E1F1A" : "#0F1722",
+                ramGuardOn ? "#5510B981" : "#33FFFFFF",
+                ramGuardOn ? "#34D399" : "#94A3B8"
+        );
+        LinearLayout.LayoutParams rgLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        rgLp.topMargin = dp(7);
+        ramGuardToggleView.setOnClickListener(v -> {
+            boolean next = !prefs().getBoolean(KEY_RAM_GUARD, true);
+            prefs().edit().putBoolean(KEY_RAM_GUARD, next).commit();
+            WatcherConfigStore.syncPrefsToFile(GameWatcherService.this, prefs());
+            applyRamGuardButtonStyle(next);
+            if (statusNoteView != null) {
+                statusNoteView.setText(next
+                        ? "RAM Guard ON · Auto-stops BG hogs below " + RAM_GUARD_THRESHOLD_MB + " MB"
+                        : "RAM Guard OFF · Manual BG Stop only");
+            }
+            if (next && currentActiveGamePkg != null && !ramGuardRunning) {
+                long availMb = getAvailableRamBytes() / (1024L * 1024L);
+                if (availMb > 0L && availMb < RAM_GUARD_THRESHOLD_MB) {
+                    lastRamGuardTriggerMs = System.currentTimeMillis();
+                    final String gPkg = currentActiveGamePkg;
+                    runWorker(() -> runRamGuardSweep(gPkg));
+                }
+            }
+        });
+        panel.addView(ramGuardToggleView, rgLp);
+
         bgServicesExpanded = false;
         bgServicesContainer = new LinearLayout(this);
         bgServicesContainer.setOrientation(LinearLayout.VERTICAL);
@@ -3111,7 +3291,7 @@ public class GameWatcherService extends Service {
         bgServicesContainer.setVisibility(View.GONE);
 
         final TextView bgServicesToggleBtn = makeActionButton(
-                "BG Services (Non-System) · View & Force Close ▾",
+                "BG Services (Non-System) · RAM & Stop ▾",
                 "#0F1722",
                 "#4438BDF8",
                 "#7DD3FC"
@@ -3120,12 +3300,12 @@ public class GameWatcherService extends Service {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        bgToggleLp.topMargin = dp(7);
+        bgToggleLp.topMargin = dp(6);
         bgServicesToggleBtn.setOnClickListener(v -> {
             bgServicesExpanded = !bgServicesExpanded;
             bgServicesToggleBtn.setText(bgServicesExpanded
                     ? "BG Services (Non-System) · Hide ▴"
-                    : "BG Services (Non-System) · View & Force Close ▾");
+                    : "BG Services (Non-System) · RAM & Stop ▾");
             bgServicesContainer.setVisibility(bgServicesExpanded ? View.VISIBLE : View.GONE);
             if (bgServicesExpanded) {
                 refreshSidebarBgServicesList();
@@ -3184,6 +3364,7 @@ public class GameWatcherService extends Service {
         choreographerActive = false;
         bgServicesExpanded = false;
         bgServicesContainer = null;
+        ramGuardToggleView = null;
         if (scrimAndSidebarRoot != null && windowManager != null) {
             try {
                 windowManager.removeView(scrimAndSidebarRoot);
@@ -3193,16 +3374,161 @@ public class GameWatcherService extends Service {
         }
     }
 
+    private String formatRamGuardLabel(boolean enabled) {
+        if (!enabled) {
+            return "RAM Guard: OFF · Tap to auto-free below " + RAM_GUARD_THRESHOLD_MB + " MB";
+        }
+        if (ramGuardSessionFreedMb > 0L) {
+            return "RAM Guard: ON · <" + RAM_GUARD_THRESHOLD_MB + " MB (+" + ramGuardSessionFreedMb + " MB freed)";
+        }
+        return "RAM Guard: ON · Auto-free below " + RAM_GUARD_THRESHOLD_MB + " MB";
+    }
+
+    private void applyRamGuardButtonStyle(boolean enabled) {
+        TextView btn = ramGuardToggleView;
+        if (btn == null) return;
+        btn.setText(formatRamGuardLabel(enabled));
+        btn.setTextColor(Color.parseColor(enabled ? "#34D399" : "#94A3B8"));
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(Color.parseColor(enabled ? "#0E1F1A" : "#0F1722"));
+        gd.setCornerRadius(dp(9));
+        gd.setStroke(dp(1), Color.parseColor(enabled ? "#5510B981" : "#33FFFFFF"));
+        btn.setBackground(gd);
+    }
+
+    private void runRamGuardSweep(String activeGamePkg) {
+        if (ramGuardRunning || activeGamePkg == null || !activeGamePkg.equals(currentActiveGamePkg)) {
+            return;
+        }
+        ramGuardRunning = true;
+        try {
+            long beforeBytes = getAvailableRamBytes();
+            boolean hasShizuku = ShizukuHolder.hasPermission(this);
+            List<RunningBgServiceRow> rows = scanRunningNonSystemBgServices(hasShizuku);
+            if (rows.isEmpty()) {
+                return;
+            }
+            int liveCpu = readRealCpuUsageRaw();
+            boolean cpuCritical = liveCpu >= 95;
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            int limit = Math.min(rows.size(), 5);
+            StringBuilder sh = new StringBuilder();
+            int stopped = 0;
+            for (int i = 0; i < limit; i++) {
+                RunningBgServiceRow r = rows.get(i);
+                if (!SAFE_PKG.matcher(r.packageName).matches()) continue;
+                if (am != null) {
+                    try {
+                        am.killBackgroundProcesses(r.packageName);
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (hasShizuku && !cpuCritical) {
+                    sh.append("am force-stop ").append(r.packageName).append(" 2>/dev/null; ");
+                }
+                stopped++;
+            }
+            if (hasShizuku && !cpuCritical && sh.length() > 0) {
+                ShizukuHolder.exec(this, sh.toString());
+            }
+            sleepQuiet(150L);
+            long afterBytes = getAvailableRamBytes();
+            long gainedMb = Math.max(0L, (afterBytes - beforeBytes) / (1024L * 1024L));
+            if (gainedMb > 0L) {
+                ramGuardSessionFreedMb += gainedMb;
+            }
+            final int finalStopped = stopped;
+            final long finalGainedMb = gainedMb;
+            mainHandler.post(() -> {
+                if (ramValueView != null) {
+                    ramValueView.setText(getFreeRamText());
+                }
+                applyRamGuardButtonStyle(prefs().getBoolean(KEY_RAM_GUARD, true));
+                String msg = finalGainedMb > 0L
+                        ? "RAM Guard freed +" + finalGainedMb + " MB · Stopped " + finalStopped + " app(s)"
+                        : "RAM Guard stopped " + finalStopped + " BG app(s)";
+                if (statusNoteView != null) {
+                    statusNoteView.setText(msg);
+                }
+                Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_SHORT).show();
+                if (bgServicesExpanded) {
+                    refreshSidebarBgServicesList();
+                }
+            });
+        } catch (Throwable ignored) {
+        } finally {
+            ramGuardRunning = false;
+        }
+    }
+
     private static final class RunningBgServiceRow {
         final String packageName;
         final String appLabel;
         final int serviceCount;
+        final long ramMb;
 
-        RunningBgServiceRow(String packageName, String appLabel, int serviceCount) {
+        RunningBgServiceRow(String packageName, String appLabel, int serviceCount, long ramMb) {
             this.packageName = packageName;
             this.appLabel = appLabel;
             this.serviceCount = serviceCount;
+            this.ramMb = ramMb;
         }
+    }
+
+    /**
+     * Fast per-package RAM map in KB using `ps -A -o RSS=,ARGS=` (direct /proc read, zero dumpsys meminfo stall).
+     * Sums RSS across all sub-processes (e.g. com.instagram.android + com.instagram.android:mqtt).
+     */
+    private Map<String, Long> fetchRunningRamMapKb(boolean hasShizuku) {
+        Map<String, Long> ramKbMap = new HashMap<>();
+        if (hasShizuku) {
+            String psOut = ShizukuHolder.exec(this, "ps -A -o RSS=,ARGS= 2>/dev/null");
+            if (psOut != null && !psOut.startsWith("ERROR:") && !psOut.contains("[timeout")) {
+                for (String rawLine : psOut.split("\n")) {
+                    String line = rawLine.trim();
+                    if (line.isEmpty()) continue;
+                    String[] parts = line.split("\\s+", 2);
+                    if (parts.length < 2) continue;
+                    long rssKb;
+                    try {
+                        rssKb = Long.parseLong(parts[0].trim());
+                    } catch (Exception ignored) {
+                        continue;
+                    }
+                    if (rssKb <= 0L) continue;
+                    String procName = parts[1].trim().split("\\s+")[0];
+                    int colonIdx = procName.indexOf(':');
+                    String pkg = colonIdx > 0 ? procName.substring(0, colonIdx) : procName;
+                    if (!SAFE_PKG.matcher(pkg).matches()) continue;
+                    ramKbMap.put(pkg, ramKbMap.getOrDefault(pkg, 0L) + rssKb);
+                }
+            }
+        }
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                List<ActivityManager.RunningAppProcessInfo> procs = am.getRunningAppProcesses();
+                if (procs != null && !procs.isEmpty()) {
+                    for (ActivityManager.RunningAppProcessInfo pi : procs) {
+                        if (pi.pid <= 0 || pi.pkgList == null || pi.pkgList.length == 0) continue;
+                        String pkg = pi.pkgList[0];
+                        if (!SAFE_PKG.matcher(pkg).matches() || ramKbMap.containsKey(pkg)) continue;
+                        try {
+                            android.os.Debug.MemoryInfo[] mis = am.getProcessMemoryInfo(new int[]{pi.pid});
+                            if (mis != null && mis.length > 0 && mis[0] != null) {
+                                long pssKb = mis[0].getTotalPss();
+                                if (pssKb > 0L) {
+                                    ramKbMap.put(pkg, pssKb);
+                                }
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return ramKbMap;
     }
 
     @SuppressWarnings("deprecation")
@@ -3216,6 +3542,7 @@ public class GameWatcherService extends Service {
             thirdParty = fetchNonSystemPackagesNoShizuku();
         }
         Map<String, Integer> svcCounts = new HashMap<>();
+        Map<String, Long> ramKbMap = fetchRunningRamMapKb(hasShizuku);
 
         if (hasShizuku) {
             String svcDump = ShizukuHolder.exec(this, "dumpsys activity services 2>/dev/null | grep -E \"ServiceRecord\\{\"");
@@ -3230,7 +3557,7 @@ public class GameWatcherService extends Service {
                     }
                 }
             }
-            for (String pkg : fetchRunningProcesses()) {
+            for (String pkg : ramKbMap.keySet()) {
                 if (thirdParty.contains(pkg) && !protectedSet.contains(pkg) && !svcCounts.containsKey(pkg)) {
                     svcCounts.put(pkg, 1);
                 }
@@ -3275,21 +3602,27 @@ public class GameWatcherService extends Service {
                 }
             } catch (Exception ignored) {
             }
-            rows.add(new RunningBgServiceRow(pkg, shortAppLabel(pkg), entry.getValue()));
+            long kb = ramKbMap.getOrDefault(pkg, 0L);
+            long mb = kb > 0L ? Math.max(1L, Math.round(kb / 1024.0)) : 0L;
+            rows.add(new RunningBgServiceRow(pkg, shortAppLabel(pkg), entry.getValue(), mb));
         }
+        // Sort highest RAM usage first (like GG Mouse Pro) so the biggest lag culprits sit on top
         rows.sort((a, b) -> {
-            int cmp = Integer.compare(b.serviceCount, a.serviceCount);
-            return cmp != 0 ? cmp : a.appLabel.compareToIgnoreCase(b.appLabel);
+            int ramCmp = Long.compare(b.ramMb, a.ramMb);
+            if (ramCmp != 0) return ramCmp;
+            int svcCmp = Integer.compare(b.serviceCount, a.serviceCount);
+            return svcCmp != 0 ? svcCmp : a.packageName.compareToIgnoreCase(b.packageName);
         });
         return rows;
     }
 
-    private void forceCloseSingleBgApp(String pkg, String label) {
+    private void forceCloseSingleBgApp(String pkg, long estRamMb) {
         if (!SAFE_PKG.matcher(pkg).matches()) return;
         if (statusNoteView != null) {
-            statusNoteView.setText("Force closing " + label + "...");
+            statusNoteView.setText("Stopping " + pkg + "...");
         }
         runWorker(() -> {
+            long beforeBytes = getAvailableRamBytes();
             boolean hasShizuku = ShizukuHolder.hasPermission(this);
             try {
                 ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
@@ -3301,12 +3634,15 @@ public class GameWatcherService extends Service {
             if (hasShizuku) {
                 ShizukuHolder.exec(this, "am force-stop " + pkg + " 2>/dev/null; am kill " + pkg + " 2>/dev/null");
             }
+            sleepQuiet(120L);
+            long freedMb = Math.max(0L, (getAvailableRamBytes() - beforeBytes) / (1024L * 1024L));
+            final long displayMb = freedMb > 0L ? freedMb : estRamMb;
             mainHandler.post(() -> {
                 if (ramValueView != null) ramValueView.setText(getFreeRamText());
                 if (statusNoteView != null) {
                     statusNoteView.setText(hasShizuku
-                            ? "Force closed " + label
-                            : "Trimmed " + label + " (start Shizuku for force-stop)");
+                            ? "Stopped " + pkg + (displayMb > 0L ? " (+" + displayMb + " MB RAM)" : "")
+                            : "Trimmed " + pkg + " (start Shizuku for force-stop)");
                 }
                 if (bgServicesExpanded) refreshSidebarBgServicesList();
             });
@@ -3316,9 +3652,10 @@ public class GameWatcherService extends Service {
     private void forceCloseAllListedBgApps(List<RunningBgServiceRow> rows) {
         if (rows == null || rows.isEmpty()) return;
         if (statusNoteView != null) {
-            statusNoteView.setText("Force closing " + rows.size() + " BG service app(s)...");
+            statusNoteView.setText("Stopping " + rows.size() + " BG service app(s)...");
         }
         runWorker(() -> {
+            long beforeBytes = getAvailableRamBytes();
             boolean hasShizuku = ShizukuHolder.hasPermission(this);
             ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
             StringBuilder sh = new StringBuilder();
@@ -3335,10 +3672,13 @@ public class GameWatcherService extends Service {
             if (hasShizuku && sh.length() > 0) {
                 ShizukuHolder.exec(this, sh.toString());
             }
+            sleepQuiet(150L);
+            long freedMb = Math.max(0L, (getAvailableRamBytes() - beforeBytes) / (1024L * 1024L));
             mainHandler.post(() -> {
                 if (ramValueView != null) ramValueView.setText(getFreeRamText());
                 if (statusNoteView != null) {
-                    statusNoteView.setText("Force closed " + rows.size() + " non-system BG app(s)");
+                    statusNoteView.setText("Stopped " + rows.size() + " BG app(s)"
+                            + (freedMb > 0L ? " (+" + freedMb + " MB freed)" : ""));
                 }
                 if (bgServicesExpanded) refreshSidebarBgServicesList();
             });
@@ -3350,7 +3690,7 @@ public class GameWatcherService extends Service {
         if (container == null || !sidebarVisible) return;
         container.removeAllViews();
         TextView loading = new TextView(this);
-        loading.setText("Scanning running non-system services...");
+        loading.setText("Scanning package RAM usage...");
         loading.setTextColor(Color.parseColor("#94A3B8"));
         loading.setTextSize(9.5f);
         container.addView(loading);
@@ -3358,6 +3698,11 @@ public class GameWatcherService extends Service {
         runWorker(() -> {
             boolean hasShizuku = ShizukuHolder.hasPermission(this);
             List<RunningBgServiceRow> rows = scanRunningNonSystemBgServices(hasShizuku);
+            long totalMb = 0L;
+            for (RunningBgServiceRow r : rows) {
+                totalMb += r.ramMb;
+            }
+            final long finalTotalMb = totalMb;
             mainHandler.post(() -> {
                 LinearLayout target = bgServicesContainer;
                 if (target == null || !sidebarVisible || !bgServicesExpanded) return;
@@ -3370,59 +3715,64 @@ public class GameWatcherService extends Service {
 
                 TextView countTv = new TextView(this);
                 countTv.setText(rows.isEmpty()
-                        ? "No unprotected non-system BG services"
-                        : rows.size() + " running non-system app(s)");
+                        ? "No unprotected non-system BG apps"
+                        : rows.size() + " running" + (finalTotalMb > 0L ? " · " + finalTotalMb + " MB" : ""));
                 countTv.setTextColor(Color.parseColor("#CBD5E1"));
                 countTv.setTextSize(9.5f);
                 countTv.setTypeface(Typeface.DEFAULT_BOLD);
                 topBar.addView(countTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
                 if (!rows.isEmpty()) {
-                    TextView killAllBtn = makeActionButton("Force Close All", "#2A1215", "#77EF4444", "#FCA5A5");
-                    killAllBtn.setPadding(dp(7), dp(4), dp(7), dp(4));
+                    TextView killAllBtn = makeActionButton("Stop All", "#2A1215", "#77EF4444", "#FCA5A5");
+                    killAllBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
                     killAllBtn.setTextSize(8.5f);
                     killAllBtn.setOnClickListener(v -> forceCloseAllListedBgApps(rows));
                     topBar.addView(killAllBtn);
                 }
                 target.addView(topBar);
 
-                int limit = Math.min(rows.size(), 10);
+                int limit = Math.min(rows.size(), 15);
                 for (int i = 0; i < limit; i++) {
                     final RunningBgServiceRow row = rows.get(i);
                     LinearLayout itemRow = new LinearLayout(this);
                     itemRow.setOrientation(LinearLayout.HORIZONTAL);
                     itemRow.setGravity(Gravity.CENTER_VERTICAL);
-                    itemRow.setPadding(0, dp(3), 0, dp(3));
+                    itemRow.setPadding(0, dp(4), 0, dp(4));
 
                     LinearLayout infoCol = new LinearLayout(this);
                     infoCol.setOrientation(LinearLayout.VERTICAL);
 
-                    TextView nameTv = new TextView(this);
-                    nameTv.setText(row.appLabel);
-                    nameTv.setTextColor(Color.WHITE);
-                    nameTv.setTextSize(10f);
-                    nameTv.setTypeface(Typeface.DEFAULT_BOLD);
-                    nameTv.setSingleLine(true);
-                    nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    infoCol.addView(nameTv);
-
+                    // GG Mouse Pro style: exact package name prominently on top
                     TextView pkgTv = new TextView(this);
-                    pkgTv.setText(row.serviceCount + " svc · " + row.packageName);
-                    pkgTv.setTextColor(Color.parseColor("#64748B"));
-                    pkgTv.setTextSize(8f);
+                    pkgTv.setText(row.packageName);
+                    pkgTv.setTextColor(Color.WHITE);
+                    pkgTv.setTextSize(9.2f);
+                    pkgTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
                     pkgTv.setSingleLine(true);
-                    pkgTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    pkgTv.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
                     infoCol.addView(pkgTv);
+
+                    // Live RAM usage MB + app label + service count
+                    TextView metaTv = new TextView(this);
+                    String ramStr = row.ramMb > 0L ? (row.ramMb + " MB") : "-- MB";
+                    metaTv.setText(ramStr + " · " + row.appLabel + " · " + row.serviceCount + " svc");
+                    String ramColor = row.ramMb >= 100L ? "#F87171" : (row.ramMb >= 50L ? "#FBBF24" : "#34D399");
+                    metaTv.setTextColor(Color.parseColor(row.ramMb > 0L ? ramColor : "#64748B"));
+                    metaTv.setTextSize(8.5f);
+                    metaTv.setTypeface(Typeface.DEFAULT_BOLD);
+                    metaTv.setSingleLine(true);
+                    metaTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    infoCol.addView(metaTv);
 
                     LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
                     infoLp.rightMargin = dp(6);
                     itemRow.addView(infoCol, infoLp);
 
-                    TextView closeBtn = makeActionButton("Force Close", "#1F1318", "#55EF4444", "#F87171");
-                    closeBtn.setPadding(dp(7), dp(4), dp(7), dp(4));
-                    closeBtn.setTextSize(8.5f);
-                    closeBtn.setOnClickListener(v -> forceCloseSingleBgApp(row.packageName, row.appLabel));
-                    itemRow.addView(closeBtn);
+                    TextView stopBtn = makeActionButton("Stop", "#2A1215", "#77EF4444", "#FCA5A5");
+                    stopBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
+                    stopBtn.setTextSize(9f);
+                    stopBtn.setOnClickListener(v -> forceCloseSingleBgApp(row.packageName, row.ramMb));
+                    itemRow.addView(stopBtn);
 
                     target.addView(itemRow);
                 }
@@ -3460,7 +3810,7 @@ public class GameWatcherService extends Service {
                 if (!choreographerActive || !sidebarVisible) return;
                 frameCounter++;
                 long elapsedNs = frameTimeNanos - lastFpsSampleNs;
-                if (elapsedNs >= 500_000_000L) {
+                if (elapsedNs >= 1_000_000_000L) {
                     int cap = getMaxSupportedRefreshRate();
                     int measured = Math.round((frameCounter * 1_000_000_000f) / elapsedNs);
                     latestFps = Math.min(cap, Math.max(1, measured));
@@ -3774,7 +4124,7 @@ public class GameWatcherService extends Service {
         return -1;
     }
 
-    private int readLiveCpuUsage(String mode) {
+    private int readRealCpuUsageRaw() {
         try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader("/proc/stat"))) {
             String line = br.readLine();
             if (line != null && line.startsWith("cpu ")) {
@@ -3807,6 +4157,14 @@ public class GameWatcherService extends Service {
         );
         if (cur > 0 && max > 0) {
             return Math.max(5, Math.min(100, Math.round((cur * 100f) / max)));
+        }
+        return -1;
+    }
+
+    private int readLiveCpuUsage(String mode) {
+        int raw = readRealCpuUsageRaw();
+        if (raw >= 0) {
+            return raw;
         }
         return "monster".equals(mode) ? 100 : ("balanced".equals(mode) ? 50 : 35);
     }
@@ -3848,7 +4206,14 @@ public class GameWatcherService extends Service {
             return devfreqPct;
         }
         long now = System.currentTimeMillis();
-        if (!gpuPollInFlight && (now - lastGpuShizukuPollMs) >= 1500L) {
+        if (sidebarVisible && !gpuPollInFlight && (now - lastGpuShizukuPollMs) >= 3000L) {
+            int curCpu = readRealCpuUsageRaw();
+            if (curCpu >= 95) {
+                if ("monster".equals(mode)) {
+                    return 100;
+                }
+                return lastGpuShizukuValue >= 0 ? lastGpuShizukuValue : ("balanced".equals(mode) ? 50 : 35);
+            }
             lastGpuShizukuPollMs = now;
             gpuPollInFlight = true;
             runWorker(() -> {

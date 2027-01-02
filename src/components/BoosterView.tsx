@@ -122,7 +122,7 @@ export function BoosterView({
   const scanHeavyCaches = async (overrideIncludeSystem?: boolean) => {
     const sysFlag = overrideIncludeSystem ?? includeSystemApps;
     if (!isNativeAndroid()) {
-      setCleanMessage('Preview mode — install APK v2.5 to scan real app caches via Usage Access.');
+      setCleanMessage('Preview mode — install APK v2.6 to scan real app caches via Usage Access.');
       return;
     }
     setScanningHeavy(true);
@@ -304,7 +304,7 @@ export function BoosterView({
           setCleanMessage('Cleanup finished.');
         }
       } else {
-        setCleanMessage('Preview mode — install APK v2.5 to trim real Android RAM & app caches.');
+        setCleanMessage('Preview mode — install APK v2.6 to trim real Android RAM & app caches.');
       }
     } finally {
       setCleaningNow(false);
@@ -1012,6 +1012,11 @@ export function BoosterView({
               key: 'clearRamOnBoost' as const,
               title: 'Clear RAM along with cache',
               desc: 'Frees background app RAM on boost and inside the sidebar (works even without Shizuku after one-time grant; skips protected & system apps).',
+            },
+            {
+              key: 'ramGuardEnabled' as const,
+              title: 'RAM Guard (auto-free below 420 MB)',
+              desc: 'Watches free RAM during games and automatically stops the biggest unprotected non-system background apps to prevent lag and crashes.',
             },
             {
               key: 'blockNotificationsDnd' as const,

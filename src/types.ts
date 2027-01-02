@@ -67,6 +67,7 @@ export interface BackgroundAppEntry {
 export interface TunerSettings {
   autoBoostOnLaunch: boolean;
   clearRamOnBoost: boolean;
+  ramGuardEnabled: boolean;
   blockNotificationsDnd: boolean;
   forceGpuRendering: boolean;
   disableHwOverlays: boolean;

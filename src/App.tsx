@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Check, Copy, Gamepad2, Gauge, Layers, Terminal } from 'lucide-react';
 import { ActiveTab, BackgroundAppEntry, BoostModeId, GameEntry, TunerSettings } from './types';
 import {
@@ -20,6 +20,7 @@ import {
   clearRamAndCacheNative,
   closeBackgroundAppsViaShizuku,
   DetectedThirdPartyApp,
+  getShizukuStatus,
   isNativeAndroid,
   launchNativeApp,
   listThirdPartyAppsViaShizuku,
@@ -45,6 +46,7 @@ function getDefaultSettings(mode: BoostModeId): TunerSettings {
   return {
     autoBoostOnLaunch: true,
     clearRamOnBoost: true,
+    ramGuardEnabled: true,
     blockNotificationsDnd: false,
     forceGpuRendering: p.forceGpuRendering,
     disableHwOverlays: p.disableHwOverlays,
@@ -64,6 +66,7 @@ function preserveUserPrefs(prev: TunerSettings): Partial<TunerSettings> {
   return {
     autoBoostOnLaunch: prev.autoBoostOnLaunch,
     clearRamOnBoost: prev.clearRamOnBoost,
+    ramGuardEnabled: prev.ramGuardEnabled,
     blockNotificationsDnd: prev.blockNotificationsDnd,
     showFps: prev.showFps,
     showRam: prev.showRam,
@@ -179,6 +182,58 @@ export default function App() {
     [bgApps],
   );
 
+  const nativeConfigHydratedRef = useRef(!isNativeAndroid());
+
+  useEffect(() => {
+    if (!isNativeAndroid()) {
+      nativeConfigHydratedRef.current = true;
+      return;
+    }
+    let cancelled = false;
+    void getShizukuStatus()
+      .then((status) => {
+        if (cancelled || !status) return;
+        const nativeMode = status.mode;
+        if (nativeMode === 'normal' || nativeMode === 'balanced' || nativeMode === 'monster') {
+          const nextScale =
+            typeof status.downscaleFactor === 'number' && status.downscaleFactor > 0.4
+              ? status.downscaleFactor
+              : getDefaultSettings(nativeMode).downscaleFactor;
+          setMode(nativeMode);
+          setSettings((prev) => ({
+            ...getDefaultSettings(nativeMode),
+            ...preserveUserPrefs(prev),
+            ramGuardEnabled:
+              typeof status.ramGuardEnabled === 'boolean'
+                ? status.ramGuardEnabled
+                : prev.ramGuardEnabled,
+            downscaleFactor: nextScale,
+            refreshTarget: 60,
+          }));
+          setGames((prev) =>
+            prev.map((g) =>
+              g.id === activeGameId
+                ? { ...g, selectedMode: nativeMode, downscaleFactor: nextScale }
+                : g,
+            ),
+          );
+        }
+      })
+      .catch(() => {
+        // Proceed with local state if native bridge is temporarily unavailable
+      })
+      .finally(() => {
+        if (!cancelled) {
+          nativeConfigHydratedRef.current = true;
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Only hydrate once when opening the app window
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     try {
       const payload: PersistedState = {
@@ -194,7 +249,7 @@ export default function App() {
       // Ignore quota errors
     }
 
-    if (isNativeAndroid()) {
+    if (isNativeAndroid() && nativeConfigHydratedRef.current) {
       void syncNativeBoosterConfig({
         libraryPackages: games.map((g) => g.packageName),
         restrictedPackages,
@@ -455,21 +510,46 @@ export default function App() {
   };
 
   const handleSelectMode = (nextMode: BoostModeId) => {
+    nativeConfigHydratedRef.current = true;
     setMode(nextMode);
     const nextSettings = getDefaultSettings(nextMode);
-    setSettings((prev) => ({
+    const mergedSettings: TunerSettings = {
       ...nextSettings,
-      ...preserveUserPrefs(prev),
-      blockNotificationsDnd: nextMode === 'monster' ? prev.blockNotificationsDnd : false,
-    }));
-    if (activeGame) {
-      setGames((prev) =>
-        prev.map((g) =>
+      ...preserveUserPrefs(settings),
+      blockNotificationsDnd: nextMode === 'monster' ? settings.blockNotificationsDnd : false,
+    };
+    setSettings(mergedSettings);
+    const updatedGames = activeGame
+      ? games.map((g) =>
           g.id === activeGame.id
             ? { ...g, selectedMode: nextMode, downscaleFactor: nextSettings.downscaleFactor }
             : g,
-        ),
-      );
+        )
+      : games;
+    if (activeGame) {
+      setGames(updatedGames);
+    }
+    try {
+      const payload: PersistedState = {
+        mode: nextMode,
+        activeGameId,
+        games: updatedGames,
+        bgApps,
+        settings: mergedSettings,
+        presetsCleanedV2: true,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore quota errors
+    }
+    if (isNativeAndroid()) {
+      void syncNativeBoosterConfig({
+        libraryPackages: updatedGames.map((g) => g.packageName),
+        restrictedPackages,
+        protectedPackages,
+        mode: nextMode,
+        settings: mergedSettings,
+      });
     }
   };
 
@@ -814,7 +894,7 @@ export default function App() {
       {/* Quiet Footer */}
       <footer className="hidden md:block border-t border-white/[0.06] py-6">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 text-xs text-slate-500">
-          <span>A2 Tune v2.5 · Built for Redmi A2 (2 GB RAM · Helio G36 · Always max refresh)</span>
+          <span>A2 Tune v2.6 · Built for Redmi A2 (2 GB RAM · Helio G36 · Always max refresh)</span>
           <span>Optional DND notification toggle · No call blockers or floating app drawers</span>
         </div>
       </footer>

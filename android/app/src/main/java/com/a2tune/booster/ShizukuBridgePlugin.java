@@ -288,6 +288,7 @@ public class ShizukuBridgePlugin extends Plugin {
             executor.execute(() -> grantPermanentPermissionsInternal(ctx));
         }
 
+        WatcherConfigStore.applyFileToPrefs(ctx, prefs);
         WatcherConfigStore.WatcherRuntimeState rt = WatcherConfigStore.readRuntimeState(ctx);
         boolean watcherRunningNow = isWatcherServiceRunning(ctx);
         String activeGamePkg = watcherRunningNow
@@ -302,10 +303,13 @@ public class ShizukuBridgePlugin extends Plugin {
         res.put("standaloneReady", overlayAllowed && usageAllowed);
         res.put("setupCompleted", setupDone || (overlayAllowed && usageAllowed && writeSecureAllowed));
         res.put("accessibilityEnabled", isCacheAccessibilityEnabled(ctx));
-        res.put("versionName", "2.5");
+        res.put("versionName", "2.6");
         res.put("watcherEnabled", prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false));
         res.put("watcherRunning", watcherRunningNow);
         res.put("activeGamePackage", activeGamePkg);
+        res.put("mode", prefs.getString(GameWatcherService.KEY_MODE, "balanced"));
+        res.put("downscaleFactor", (double) prefs.getFloat(GameWatcherService.KEY_DOWNSCALE, 0.85f));
+        res.put("ramGuardEnabled", prefs.getBoolean(GameWatcherService.KEY_RAM_GUARD, true));
         call.resolve(res);
     }
 
@@ -1456,6 +1460,9 @@ public class ShizukuBridgePlugin extends Plugin {
         Boolean clearRam = call.getBoolean("clearRamOnBoost", true);
         ed.putBoolean(GameWatcherService.KEY_CLEAR_RAM_ON_BOOST, !Boolean.FALSE.equals(clearRam));
 
+        Boolean ramGuard = call.getBoolean("ramGuardEnabled", true);
+        ed.putBoolean(GameWatcherService.KEY_RAM_GUARD, !Boolean.FALSE.equals(ramGuard));
+
         ed.putBoolean(GameWatcherService.KEY_SHOW_FPS, !Boolean.FALSE.equals(call.getBoolean("showFps", true)));
         ed.putBoolean(GameWatcherService.KEY_SHOW_RAM, !Boolean.FALSE.equals(call.getBoolean("showRam", true)));
         ed.putBoolean(GameWatcherService.KEY_SHOW_CPU_TEMP, !Boolean.FALSE.equals(call.getBoolean("showCpuTemp", true)));
@@ -1463,7 +1470,7 @@ public class ShizukuBridgePlugin extends Plugin {
         ed.putBoolean(GameWatcherService.KEY_SHOW_BATTERY_STATUS, !Boolean.FALSE.equals(call.getBoolean("showBatteryStatus", true)));
         ed.putBoolean(GameWatcherService.KEY_SHOW_CLOCK, !Boolean.FALSE.equals(call.getBoolean("showClock", true)));
 
-        ed.apply();
+        ed.commit();
 
         SharedPreferences allPrefs = getContext()
                 .getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);

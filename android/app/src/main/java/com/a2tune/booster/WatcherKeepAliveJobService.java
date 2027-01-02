@@ -1,5 +1,6 @@
 package com.a2tune.booster;
 
+import android.app.ActivityManager;
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
@@ -10,6 +11,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 
+import java.util.List;
+
 /**
  * Persisted JobService watchdog that revives GameWatcherService if Android Go / MIUI LMK
  * terminates the :watcher process under memory pressure.
@@ -18,6 +21,32 @@ public class WatcherKeepAliveJobService extends JobService {
 
     private static final int PERIODIC_JOB_ID = 4210;
     private static final int IMMEDIATE_JOB_ID = 4211;
+    private static final long HEARTBEAT_STALE_MS = 28_000L;
+
+    @SuppressWarnings("deprecation")
+    private static boolean isWatcherActuallyRunning(Context context) {
+        try {
+            ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                List<ActivityManager.RunningServiceInfo> services = am.getRunningServices(Integer.MAX_VALUE);
+                String targetName = GameWatcherService.class.getName();
+                if (services != null) {
+                    for (ActivityManager.RunningServiceInfo info : services) {
+                        if (info.service != null && targetName.equals(info.service.getClassName())) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            WatcherConfigStore.WatcherRuntimeState rt = WatcherConfigStore.readRuntimeState(context);
+            return rt.running && (System.currentTimeMillis() - rt.updatedAtMs) < HEARTBEAT_STALE_MS;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 
     @Override
     public boolean onStartJob(JobParameters params) {
@@ -27,7 +56,7 @@ public class WatcherKeepAliveJobService extends JobService {
                 this,
                 prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false)
         );
-        if (enabled && !GameWatcherService.isServiceRunning()) {
+        if (enabled && !isWatcherActuallyRunning(this)) {
             try {
                 Intent serviceIntent = new Intent(getApplicationContext(), GameWatcherService.class);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -36,6 +65,7 @@ public class WatcherKeepAliveJobService extends JobService {
                     getApplicationContext().startService(serviceIntent);
                 }
             } catch (Exception ignored) {
+                scheduleImmediateRevive(this, 3_000L);
             }
         }
         jobFinished(params, false);

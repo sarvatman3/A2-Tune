@@ -300,7 +300,7 @@ public class ShizukuBridgePlugin extends Plugin {
         res.put("standaloneReady", overlayAllowed && usageAllowed);
         res.put("setupCompleted", setupDone || (overlayAllowed && usageAllowed && writeSecureAllowed));
         res.put("accessibilityEnabled", isCacheAccessibilityEnabled(ctx));
-        res.put("versionName", "2.3");
+        res.put("versionName", "2.4");
         res.put("watcherEnabled", prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false));
         res.put("watcherRunning", watcherRunningNow);
         res.put("activeGamePackage", activeGamePkg);

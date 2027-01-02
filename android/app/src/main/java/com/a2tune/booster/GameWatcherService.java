@@ -110,8 +110,8 @@ public class GameWatcherService extends Service {
     private static final String CHANNEL_ID = "a2_tune_watcher_v2";
     private static final int NOTIFICATION_ID = 4201;
     private static final int WATCHDOG_ALARM_REQ = 4203;
-    private static final long MIN_LAUNCH_GRACE_MS = 2800L;
-    private static final int EXIT_CONFIRM_REQUIRED = 3;
+    private static final long MIN_LAUNCH_GRACE_MS = 4500L;
+    private static final int EXIT_CONFIRM_REQUIRED = 4;
     private static final Pattern PKG_PATTERN = Pattern.compile("([a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)+)/");
     private static final Pattern SAFE_PKG = Pattern.compile("^[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+$");
 
@@ -152,6 +152,7 @@ public class GameWatcherService extends Service {
     private boolean choreographerActive = false;
     private boolean dndActivatedByBooster = false;
     private volatile boolean selfWhitelisted = false;
+    private volatile boolean togglingFocusTile = false;
     private long lastFpsSampleNs = 0L;
     private int frameCounter = 0;
     private int latestFps = 60;
@@ -184,18 +185,64 @@ public class GameWatcherService extends Service {
         running = true;
         WatcherConfigStore.applyFileToPrefs(this, prefs());
         lastConfigFileMod = WatcherConfigStore.getConfigLastModified(this);
-        WatcherConfigStore.writeRuntimeState(this, true, currentActiveGamePkg);
+        final WatcherConfigStore.WatcherRuntimeState prevRt = WatcherConfigStore.readRuntimeState(this);
+        final boolean recentActiveSession = prevRt.activeGamePkg != null
+                && (System.currentTimeMillis() - prevRt.updatedAtMs) < 120_000L;
+        WatcherConfigStore.writeRuntimeState(
+                this,
+                true,
+                recentActiveSession ? prevRt.activeGamePkg : currentActiveGamePkg
+        );
 
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         createNotificationChannel();
-        startForeground(NOTIFICATION_ID, buildNotification("Standby · Booster ready"));
+        startForeground(
+                NOTIFICATION_ID,
+                buildNotification(recentActiveSession
+                        ? "Booster active · " + prevRt.activeGamePkg
+                        : "Standby · Booster ready")
+        );
 
         workerExecutor = Executors.newSingleThreadExecutor();
         ShizukuHolder.prewarmAsync(this);
         workerExecutor.execute(() -> {
             ensureSelfWhitelistedOnce();
-            if (currentActiveGamePkg == null) {
-                boolean hasShizuku = ShizukuHolder.hasPermission();
+            boolean hasShizuku = ShizukuHolder.hasPermission();
+            Set<String> library = getCachedLibrarySet();
+            String topPkg = getTopForegroundPackage();
+
+            // Check if :watcher was restarted by Android 13 Go LMK while the game is still running
+            String reattachPkg = null;
+            if (isLibraryGame(topPkg, library)) {
+                reattachPkg = topPkg;
+            } else if (recentActiveSession
+                    && isLibraryGame(prevRt.activeGamePkg, library)
+                    && isGameProcessStillAlive(prevRt.activeGamePkg)
+                    && (topPkg == null
+                    || isTransientInGamePackage(topPkg)
+                    || isSameGameFamily(topPkg, prevRt.activeGamePkg))) {
+                reattachPkg = prevRt.activeGamePkg;
+            }
+
+            if (reattachPkg != null) {
+                currentActiveGamePkg = reattachPkg;
+                lastBoostedGamePkg = reattachPkg;
+                lastUsageForegroundPkg = reattachPkg;
+                lastUsagePkgPaused = false;
+                gameActivatedElapsedMs = SystemClock.elapsedRealtime();
+                WatcherConfigStore.writeRuntimeState(this, true, reattachPkg);
+                updateNotification("Booster active · Focus Mode ON · " + reattachPkg);
+                mainHandler.post(this::attachEdgeHandle);
+                if (!prefs().getBoolean(KEY_FOCUS_APPLIED, false)
+                        || (hasShizuku && !prefs().getBoolean(KEY_FOCUS_WELLBEING_TOGGLED, false))) {
+                    Set<String> protectedSet = buildCoreProtectedSet(
+                            new HashSet<>(readStringArrayPref(KEY_PROTECTED_PACKAGES)),
+                            reattachPkg
+                    );
+                    enableFocusModeAuto(reattachPkg, protectedSet, readStringArrayPref(KEY_RESTRICTED_PACKAGES), hasShizuku);
+                }
+            } else if (currentActiveGamePkg == null) {
+                WatcherConfigStore.writeRuntimeState(this, true, null);
                 String currentMode = prefs().getString(KEY_MODE, "balanced");
                 if (prefs().getBoolean(KEY_MONSTER_APPLIED, false) && !"monster".equals(currentMode)) {
                     restoreMonsterActivityAndSyncTweaks(hasShizuku);
@@ -283,32 +330,47 @@ public class GameWatcherService extends Service {
         running = false;
         activeSessionToken.incrementAndGet();
         cancelPendingPhase2();
+        final boolean watcherWanted = isWatcherActive();
         final String pkg = currentActiveGamePkg;
+        final boolean midGameRevive = watcherWanted && pkg != null && isGameProcessStillAlive(pkg);
+
         currentActiveGamePkg = null;
-        lastBoostedGamePkg = null;
-        WatcherConfigStore.writeRuntimeState(this, false, null);
-        if (pkg != null
-                || prefs().getBoolean(KEY_MONSTER_APPLIED, false)
-                || prefs().getBoolean(KEY_FOCUS_APPLIED, false)) {
-            if (pkg != null) {
-                mainHandler.post(() -> Toast.makeText(
-                        getApplicationContext(),
-                        "Booster stopped · Focus Mode OFF",
-                        Toast.LENGTH_SHORT
-                ).show());
-            }
-            ExecutorService cleanup = Executors.newSingleThreadExecutor();
-            cleanup.execute(() -> {
-                try {
-                    deactivateGameMode(pkg);
-                } finally {
-                    cleanup.shutdown();
+        if (!midGameRevive) {
+            lastBoostedGamePkg = null;
+            WatcherConfigStore.writeRuntimeState(this, false, null);
+            if (pkg != null
+                    || prefs().getBoolean(KEY_MONSTER_APPLIED, false)
+                    || prefs().getBoolean(KEY_FOCUS_APPLIED, false)) {
+                if (pkg != null) {
+                    mainHandler.post(() -> Toast.makeText(
+                            getApplicationContext(),
+                            "Booster stopped · Focus Mode OFF",
+                            Toast.LENGTH_SHORT
+                    ).show());
                 }
-            });
+                ExecutorService cleanup = Executors.newSingleThreadExecutor();
+                cleanup.execute(() -> {
+                    try {
+                        deactivateGameMode(pkg);
+                    } finally {
+                        cleanup.shutdown();
+                    }
+                });
+            }
+        } else {
+            // Preserve Focus Mode and active session while Watchdog / JobService revives :watcher mid-game
+            WatcherConfigStore.writeRuntimeState(this, true, pkg);
         }
-        if (isWatcherActive()) {
-            armWatchdogAlarm(800L);
-            WatcherKeepAliveJobService.scheduleImmediateRevive(this, 800L);
+
+        if (watcherWanted) {
+            armWatchdogAlarm(midGameRevive ? 500L : 800L);
+            WatcherKeepAliveJobService.scheduleImmediateRevive(this, midGameRevive ? 500L : 800L);
+            try {
+                Intent revive = new Intent(getApplicationContext(), WatcherRestartReceiver.class);
+                revive.setAction(WatcherRestartReceiver.ACTION_RESTART_WATCHER);
+                sendBroadcast(revive);
+            } catch (Exception ignored) {
+            }
         } else {
             cancelWatchdogAlarm();
             WatcherKeepAliveJobService.cancelAll(this);
@@ -546,6 +608,11 @@ public class GameWatcherService extends Service {
                 lastConfigFileMod = mod;
             }
             if (!isWatcherActive()) {
+                return;
+            }
+            if (togglingFocusTile) {
+                exitConfirmPolls = 0;
+                nullInGamePolls = 0;
                 return;
             }
 
@@ -796,7 +863,7 @@ public class GameWatcherService extends Service {
 
     private String getTopForegroundPackage() {
         long now = System.currentTimeMillis();
-        // Method 1: UsageStatsManager with wide 25s window so splash ACTIVITY_PAUSED gaps never stall detection
+        // Method 1: UsageStatsManager with wide 25s window; ignore splash activity stops from the same package
         try {
             UsageStatsManager usm = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
             if (usm != null) {
@@ -807,6 +874,7 @@ public class GameWatcherService extends Service {
                 if (events != null) {
                     UsageEvents.Event event = new UsageEvents.Event();
                     String lastResumed = null;
+                    String lastResumedCls = null;
                     long lastResumedTs = 0L;
                     long maxTs = lastUsageEventTs;
                     while (events.hasNextEvent()) {
@@ -814,6 +882,7 @@ public class GameWatcherService extends Service {
                         int type = event.getEventType();
                         long evTs = event.getTimeStamp();
                         String pkgName = event.getPackageName();
+                        String clsName = event.getClassName();
                         if (pkgName == null || !SAFE_PKG.matcher(pkgName).matches()) {
                             continue;
                         }
@@ -824,6 +893,7 @@ public class GameWatcherService extends Service {
                                 || type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
                             if (evTs >= lastResumedTs) {
                                 lastResumed = pkgName;
+                                lastResumedCls = clsName;
                                 lastResumedTs = evTs;
                             }
                             if (pkgName.equals(lastUsageForegroundPkg)) {
@@ -832,7 +902,11 @@ public class GameWatcherService extends Service {
                         } else if (type == UsageEvents.Event.ACTIVITY_PAUSED
                                 || type == UsageEvents.Event.MOVE_TO_BACKGROUND
                                 || type == UsageEvents.Event.ACTIVITY_STOPPED) {
-                            if (pkgName.equals(lastUsageForegroundPkg) && evTs > lastResumedTs) {
+                            String activePkg = lastResumed != null ? lastResumed : lastUsageForegroundPkg;
+                            boolean sameActivityClass = lastResumedCls == null
+                                    || clsName == null
+                                    || clsName.equals(lastResumedCls);
+                            if (pkgName.equals(activePkg) && evTs > lastResumedTs && sameActivityClass) {
                                 lastUsagePkgPaused = true;
                             }
                         }
@@ -868,24 +942,25 @@ public class GameWatcherService extends Service {
         } catch (Exception ignored) {
         }
 
-        // Verify via dumpsys if UsageEvents showed a pause or is empty (fast 450ms throttle when verifying exit/gap)
+        // Verify strictly via topResumedActivity= / mFocusedApp= (never mLastResumedActivity!) when paused or empty
         long cooldownMs = (lastUsagePkgPaused || lastUsageForegroundPkg == null) ? 450L : 2000L;
         if (ShizukuHolder.hasPermission()
+                && !togglingFocusTile
                 && (lastUsagePkgPaused || lastUsageForegroundPkg == null)
                 && (now - lastDumpsysFallbackMs) >= cooldownMs) {
             lastDumpsysFallbackMs = now;
             try {
                 String out = ShizukuHolder.exec(
                         this,
-                        "dumpsys activity activities 2>/dev/null | grep -m1 -E \"topResumedActivity|mResumedActivity|ResumedActivity|mFocusedApp\""
+                        "dumpsys activity activities 2>/dev/null | grep -E \"topResumedActivity=|mFocusedApp=\""
                 );
-                String pkg = parseTopPackage(out);
+                String pkg = parseActivityTopPackage(out);
                 if (pkg == null) {
                     String winOut = ShizukuHolder.exec(
                             this,
-                            "dumpsys window 2>/dev/null | grep -m1 -E \"mCurrentFocus|mFocusedApp\""
+                            "dumpsys window displays 2>/dev/null | grep -E \"mCurrentFocus=|mFocusedApp=\""
                     );
-                    pkg = parseTopPackage(winOut);
+                    pkg = parseWindowFocusedPackage(winOut);
                 }
                 if (pkg != null) {
                     lastUsageForegroundPkg = pkg;
@@ -921,6 +996,54 @@ public class GameWatcherService extends Service {
         }
 
         return null;
+    }
+
+    private String parseActivityTopPackage(String dumpsysOutput) {
+        if (dumpsysOutput == null || dumpsysOutput.isEmpty() || dumpsysOutput.startsWith("ERROR:")) {
+            return null;
+        }
+        String focusedAppFallback = null;
+        for (String line : dumpsysOutput.split("\n")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.contains("LastResumed") || trimmed.endsWith("=null")) {
+                continue;
+            }
+            if (trimmed.contains("topResumedActivity=")) {
+                String p = parseTopPackage(trimmed);
+                if (p != null) {
+                    return p;
+                }
+            } else if (focusedAppFallback == null && trimmed.contains("mFocusedApp=")) {
+                focusedAppFallback = parseTopPackage(trimmed);
+            }
+        }
+        return focusedAppFallback;
+    }
+
+    private String parseWindowFocusedPackage(String dumpsysOutput) {
+        if (dumpsysOutput == null || dumpsysOutput.isEmpty() || dumpsysOutput.startsWith("ERROR:")) {
+            return null;
+        }
+        String fallback = null;
+        for (String line : dumpsysOutput.split("\n")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()
+                    || trimmed.contains("=null")
+                    || trimmed.contains("NotificationShade")
+                    || trimmed.contains("StatusBar")
+                    || trimmed.contains("ScreenDecor")) {
+                continue;
+            }
+            if (trimmed.contains("mCurrentFocus=")) {
+                String p = parseTopPackage(trimmed);
+                if (p != null) {
+                    return p;
+                }
+            } else if (fallback == null && trimmed.contains("mFocusedApp=")) {
+                fallback = parseTopPackage(trimmed);
+            }
+        }
+        return fallback;
     }
 
     private String parseTopPackage(String dumpsysOutput) {
@@ -1134,7 +1257,8 @@ public class GameWatcherService extends Service {
                 hasShizuku,
                 clearRam,
                 forceStopBgApps,
-                false
+                false,
+                true
         );
     }
 
@@ -1147,6 +1271,30 @@ public class GameWatcherService extends Service {
             boolean clearRam,
             boolean forceStopBgApps,
             boolean onlyStopRunningApps
+    ) {
+        return runUnifiedCacheAndRamCleanup(
+                thirdParty,
+                protectedSet,
+                restrictedPackages,
+                activeGamePkg,
+                hasShizuku,
+                clearRam,
+                forceStopBgApps,
+                onlyStopRunningApps,
+                true
+        );
+    }
+
+    private CleanupSummary runUnifiedCacheAndRamCleanup(
+            Set<String> thirdParty,
+            Set<String> protectedSet,
+            List<String> restrictedPackages,
+            String activeGamePkg,
+            boolean hasShizuku,
+            boolean clearRam,
+            boolean forceStopBgApps,
+            boolean onlyStopRunningApps,
+            boolean runPerAppClearCache
     ) {
         long beforeRamBytes = getAvailableRamBytes();
         long beforeDataBytes = getAvailableDataBytes();
@@ -1219,8 +1367,12 @@ public class GameWatcherService extends Service {
             StringBuilder sh = new StringBuilder();
             sh.append("pm trim-caches 9223372036854775807 2>/dev/null; ");
             sh.append("cmd package trim-caches 9223372036854775807 2>/dev/null; ");
-            sh.append("PM_HELP=$(pm help 2>&1); ");
-            sh.append("HAS_CACHE_ONLY=0; case \"$PM_HELP\" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; ");
+            if (runPerAppClearCache) {
+                sh.append("PM_HELP=$(pm help 2>&1); ");
+                sh.append("HAS_CACHE_ONLY=0; case \"$PM_HELP\" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; ");
+            } else {
+                sh.append("HAS_CACHE_ONLY=0; ");
+            }
 
             if (targetSpaceList.length() > 0) {
                 sh.append("TARGETS=\"").append(targetSpaceList).append("\"; ");
@@ -1230,9 +1382,11 @@ public class GameWatcherService extends Service {
                 }
                 sh.append("rm -rf \"/sdcard/Android/data/$app/cache/\"* \"/sdcard/Android/data/$app/code_cache/\"* ");
                 sh.append("\"/storage/emulated/0/Android/data/$app/cache/\"* \"/storage/emulated/0/Android/data/$app/code_cache/\"* 2>/dev/null; ");
-                sh.append("if [ \"$HAS_CACHE_ONLY\" = \"1\" ]; then ");
-                sh.append("(pm clear --cache-only --user 0 \"$app\" 2>/dev/null || pm clear --cache-only \"$app\" 2>/dev/null); ");
-                sh.append("fi; ");
+                if (runPerAppClearCache) {
+                    sh.append("if [ \"$HAS_CACHE_ONLY\" = \"1\" ]; then ");
+                    sh.append("(pm clear --cache-only --user 0 \"$app\" 2>/dev/null || pm clear --cache-only \"$app\" 2>/dev/null); ");
+                    sh.append("fi; ");
+                }
                 sh.append("done; ");
             }
 
@@ -1311,6 +1465,18 @@ public class GameWatcherService extends Service {
         return core;
     }
 
+    private String toShortComponent(String comp) {
+        if (comp == null) return "";
+        int slash = comp.indexOf('/');
+        if (slash <= 0 || slash >= comp.length() - 1) return comp;
+        String pkg = comp.substring(0, slash);
+        String cls = comp.substring(slash + 1);
+        if (cls.startsWith(pkg + ".")) {
+            return pkg + "/" + cls.substring(pkg.length());
+        }
+        return pkg + "/" + cls;
+    }
+
     private String resolveWellbeingFocusTile() {
         try {
             PackageManager pm = getPackageManager();
@@ -1348,6 +1514,18 @@ public class GameWatcherService extends Service {
             }
         } catch (Exception ignored) {
         }
+        if (ShizukuHolder.hasPermission()) {
+            String qsDump = ShizukuHolder.exec(
+                    this,
+                    "dumpsys package " + WELLBEING_PACKAGE + " 2>/dev/null | grep -i -E \"focus.*tile|FocusModeTile\""
+            );
+            if (qsDump != null && !qsDump.startsWith("ERROR:")) {
+                Matcher m = Pattern.compile("([a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)+/[a-zA-Z0-9_.$]+)").matcher(qsDump);
+                if (m.find()) {
+                    return m.group(1);
+                }
+            }
+        }
         return WELLBEING_FOCUS_TILE;
     }
 
@@ -1372,8 +1550,9 @@ public class GameWatcherService extends Service {
         for (int i = 0; i < lines.length; i++) {
             String low = lines[i].toLowerCase(Locale.US);
             if (low.contains(classShort) || low.contains("focusmodetile") || low.contains(".focusmode")) {
+                int start = Math.max(0, i - 1);
                 int end = Math.min(lines.length, i + 24);
-                for (int j = i; j < end; j++) {
+                for (int j = start; j < end; j++) {
                     if (j > i && (lines[j].contains("Tile.QSTileImpl") || lines[j].contains("TileRecord"))) {
                         break;
                     }
@@ -1392,10 +1571,29 @@ public class GameWatcherService extends Service {
                         return 1;
                     }
                 }
-                return 1;
+                return 0;
             }
         }
         return -1;
+    }
+
+    private boolean isFocusNotificationPresent() {
+        String dump = ShizukuHolder.exec(
+                this,
+                "dumpsys notification --noredact 2>/dev/null | grep -i -E \"focus mode is on\""
+        );
+        if (dump != null && !dump.startsWith("ERROR:")) {
+            return dump.toLowerCase(Locale.US).contains("focus mode is on");
+        }
+        return false;
+    }
+
+    private void sleepQuiet(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void enableFocusModeAuto(
@@ -1468,6 +1666,7 @@ public class GameWatcherService extends Service {
             cmd.append("cmd notification allow_dnd ").append(getPackageName()).append(" 2>/dev/null; ");
             cmd.append("dumpsys deviceidle whitelist +").append(WELLBEING_PACKAGE).append(" 2>/dev/null; ");
             cmd.append("am set-inactive ").append(WELLBEING_PACKAGE).append(" false 2>/dev/null; ");
+            cmd.append("am set-standby-bucket ").append(WELLBEING_PACKAGE).append(" active 2>/dev/null; ");
             cmd.append("(cmd notification set_dnd priority 2>/dev/null || cmd notification set_dnd alarms 2>/dev/null || cmd notification set_dnd on 2>/dev/null); ");
             cmd.append("settings put global zen_mode 1 2>/dev/null; ");
             cmd.append("settings put global heads_up_notifications_enabled 0 2>/dev/null");
@@ -1476,22 +1675,20 @@ public class GameWatcherService extends Service {
             // Also apply Java NotificationManager priority filter right after allow_dnd
             applyDndStandalone(true);
 
-            // Digital Wellbeing Focus Mode QS tile activation (add-tile + sysui_qs_tiles fallback)
+            // Digital Wellbeing Focus Mode QS tile activation (short ComponentName + bound QS shade fallback for STATE_UNAVAILABLE)
             String tileComp = resolveWellbeingFocusTile();
+            String shortComp = toShortComponent(tileComp);
             int tileState = queryWellbeingTileState(tileComp);
             if (tileState == -1) {
-                ShizukuHolder.exec(this, "cmd statusbar add-tile " + tileComp + " 2>/dev/null");
-                p.edit().putString(KEY_FOCUS_TEMP_TILE, tileComp).apply();
-                try {
-                    Thread.sleep(420L);
-                } catch (InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
-                }
+                ShizukuHolder.exec(this, "cmd statusbar add-tile " + shortComp + " 2>/dev/null");
+                p.edit().putString(KEY_FOCUS_TEMP_TILE, shortComp).apply();
+                sleepQuiet(340L);
                 tileState = queryWellbeingTileState(tileComp);
                 if (tileState == -1) {
                     String currentTiles = ShizukuHolder.exec(this, "settings get secure sysui_qs_tiles 2>/dev/null");
-                    String customSpec = "custom(" + tileComp + ")";
+                    String customSpec = "custom(" + shortComp + ")";
                     if (currentTiles != null && !currentTiles.startsWith("ERROR:")
+                            && !currentTiles.contains(shortComp)
                             && !currentTiles.contains(tileComp)) {
                         String trimmed = currentTiles.trim();
                         String nextTiles = (trimmed.isEmpty() || "null".equalsIgnoreCase(trimmed))
@@ -1501,35 +1698,54 @@ public class GameWatcherService extends Service {
                                 this,
                                 "settings put secure sysui_qs_tiles '" + nextTiles.replace("'", "") + "' 2>/dev/null"
                         );
-                        try {
-                            Thread.sleep(360L);
-                        } catch (InterruptedException ignored) {
-                            Thread.currentThread().interrupt();
-                        }
+                        sleepQuiet(340L);
                         tileState = queryWellbeingTileState(tileComp);
                     }
                 }
             }
-            if (tileState == 1 || tileState == -1) {
-                ShizukuHolder.exec(this, "cmd statusbar click-tile " + tileComp + " 2>/dev/null");
+
+            boolean focusOn = tileState == 2 || isFocusNotificationPresent();
+            if (!focusOn && tileState == 1) {
+                ShizukuHolder.exec(this, "cmd statusbar click-tile " + shortComp + " 2>/dev/null");
+                sleepQuiet(300L);
+                tileState = queryWellbeingTileState(tileComp);
+                focusOn = tileState == 2 || isFocusNotificationPresent();
+            }
+
+            // On Android 13 / Go Edition, CustomTile stays STATE_UNAVAILABLE (0) until QS shade expands and binds TileService
+            if (!focusOn) {
+                togglingFocusTile = true;
                 try {
-                    Thread.sleep(300L);
-                } catch (InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
-                }
-                int afterState = queryWellbeingTileState(tileComp);
-                if (afterState != 2) {
-                    ShizukuHolder.exec(this, "cmd statusbar click-tile " + tileComp + " 2>/dev/null");
-                    try {
-                        Thread.sleep(240L);
-                    } catch (InterruptedException ignored) {
-                        Thread.currentThread().interrupt();
+                    ShizukuHolder.exec(
+                            this,
+                            "cmd statusbar add-tile " + shortComp + " 2>/dev/null; "
+                                    + "cmd statusbar expand-settings 2>/dev/null"
+                    );
+                    sleepQuiet(380L);
+                    tileState = queryWellbeingTileState(tileComp);
+                    focusOn = tileState == 2 || isFocusNotificationPresent();
+                    if (!focusOn) {
+                        ShizukuHolder.exec(this, "cmd statusbar click-tile " + shortComp + " 2>/dev/null");
+                        sleepQuiet(340L);
+                        tileState = queryWellbeingTileState(tileComp);
+                        focusOn = tileState == 2 || isFocusNotificationPresent();
                     }
-                    afterState = queryWellbeingTileState(tileComp);
+                    if (!focusOn) {
+                        String retryComp = (tileState == 1) ? shortComp : tileComp;
+                        ShizukuHolder.exec(this, "cmd statusbar click-tile " + retryComp + " 2>/dev/null");
+                        sleepQuiet(280L);
+                        tileState = queryWellbeingTileState(tileComp);
+                        focusOn = tileState == 2 || isFocusNotificationPresent();
+                    }
+                } finally {
+                    ShizukuHolder.exec(this, "cmd statusbar collapse 2>/dev/null");
+                    sleepQuiet(150L);
+                    togglingFocusTile = false;
                 }
-                if (afterState == 2 || tileState == 1) {
-                    p.edit().putBoolean(KEY_FOCUS_WELLBEING_TOGGLED, true).apply();
-                }
+            }
+
+            if (focusOn) {
+                p.edit().putBoolean(KEY_FOCUS_WELLBEING_TOGGLED, true).apply();
             }
         }
     }
@@ -1548,24 +1764,48 @@ public class GameWatcherService extends Service {
 
         if (hasShizuku) {
             String tileComp = !tempTile.isEmpty() ? tempTile : resolveWellbeingFocusTile();
+            String shortComp = toShortComponent(tileComp);
             int tileState = queryWellbeingTileState(tileComp);
-            if (tileState == 2 || (wbToggled && tileState != 1 && tileState != 0)) {
-                ShizukuHolder.exec(this, "cmd statusbar click-tile " + tileComp + " 2>/dev/null");
+            boolean notifOn = isFocusNotificationPresent();
+            if (tileState == 2 || notifOn || (wbToggled && tileState != 1)) {
+                ShizukuHolder.exec(this, "cmd statusbar click-tile " + shortComp + " 2>/dev/null");
+                sleepQuiet(260L);
+                int afterState = queryWellbeingTileState(tileComp);
+                if (afterState == 2 || isFocusNotificationPresent() || (wbToggled && afterState == 0)) {
+                    togglingFocusTile = true;
+                    try {
+                        ShizukuHolder.exec(this, "cmd statusbar expand-settings 2>/dev/null");
+                        sleepQuiet(360L);
+                        int openState = queryWellbeingTileState(tileComp);
+                        if (openState == 2 || isFocusNotificationPresent()) {
+                            ShizukuHolder.exec(this, "cmd statusbar click-tile " + shortComp + " 2>/dev/null");
+                            sleepQuiet(280L);
+                        }
+                    } finally {
+                        ShizukuHolder.exec(this, "cmd statusbar collapse 2>/dev/null");
+                        sleepQuiet(140L);
+                        togglingFocusTile = false;
+                    }
+                }
             }
             if (!tempTile.isEmpty()) {
-                try {
-                    Thread.sleep(220L);
-                } catch (InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
-                }
-                ShizukuHolder.exec(this, "cmd statusbar rem-tile " + tempTile + " 2>/dev/null");
+                String shortTemp = toShortComponent(tempTile);
+                ShizukuHolder.exec(
+                        this,
+                        "cmd statusbar remove-tile " + shortTemp + " 2>/dev/null; "
+                                + "cmd statusbar rem-tile " + shortTemp + " 2>/dev/null"
+                );
                 String currentTiles = ShizukuHolder.exec(this, "settings get secure sysui_qs_tiles 2>/dev/null");
-                String customSpec = "custom(" + tempTile + ")";
-                if (currentTiles != null && currentTiles.contains(customSpec)) {
+                String customShort = "custom(" + shortTemp + ")";
+                String customLong = "custom(" + tempTile + ")";
+                if (currentTiles != null && (currentTiles.contains(customShort) || currentTiles.contains(customLong))) {
                     String cleaned = currentTiles.trim()
-                            .replace(customSpec + ",", "")
-                            .replace("," + customSpec, "")
-                            .replace(customSpec, "");
+                            .replace(customShort + ",", "")
+                            .replace("," + customShort, "")
+                            .replace(customShort, "")
+                            .replace(customLong + ",", "")
+                            .replace("," + customLong, "")
+                            .replace(customLong, "");
                     ShizukuHolder.exec(
                             this,
                             "settings put secure sysui_qs_tiles '" + cleaned.replace("'", "") + "' 2>/dev/null"
@@ -1745,7 +1985,8 @@ public class GameWatcherService extends Service {
                                 shizukuNow,
                                 clearRam,
                                 true,
-                                true
+                                true,
+                                false
                         );
 
                         if (sessionToken != activeSessionToken.get()
@@ -1818,7 +2059,7 @@ public class GameWatcherService extends Service {
                     } finally {
                         releaseWakeLock(postWl);
                     }
-                }), 4800L, TimeUnit.MILLISECONDS);
+                }), 3200L, TimeUnit.MILLISECONDS);
             }
         } finally {
             releaseWakeLock(wl);

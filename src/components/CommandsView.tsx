@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Download, FileText, Play, RotateCcw, Shield, Smartphone } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Download, FileText, Play, RefreshCw, RotateCcw, Shield, Smartphone, Trash2 } from 'lucide-react';
 import { BoostModeId, GameEntry, TunerSettings } from '../types';
 import { MODE_PROFILES } from '../data/profiles';
 import {
@@ -10,6 +10,9 @@ import {
 } from '../utils/scriptBuilder';
 import { buildClaudeApkPrompt, downloadApkPromptPdf } from '../utils/pdfExport';
 import {
+  clearBugReportsNative,
+  exportBugReportFileNative,
+  getBugReportsNative,
   getShizukuStatus,
   grantOverlayViaShizuku,
   isNativeAndroid,
@@ -17,6 +20,7 @@ import {
   requestBatteryWhitelistNative,
   requestShizukuPermission,
   runShizukuCommand,
+  RuntimeBugReport,
   setNativeWatcherEnabled,
   ShizukuStatus,
   syncNativeBoosterConfig,
@@ -46,9 +50,18 @@ export function CommandsView({
   const [shizukuStatus, setShizukuStatus] = useState<ShizukuStatus | null>(null);
   const [shizukuFeedback, setShizukuFeedback] = useState<string>('');
   const [runningNative, setRunningNative] = useState(false);
+  const [bugReports, setBugReports] = useState<RuntimeBugReport[]>([]);
+  const [bugPromptText, setBugPromptText] = useState<string>('');
+  const [bugFileFeedback, setBugFileFeedback] = useState<string>('');
 
   const nativeAndroid = isNativeAndroid();
   const profile = MODE_PROFILES[mode];
+
+  const refreshBugReports = async () => {
+    const res = await getBugReportsNative();
+    setBugReports(res.reports);
+    setBugPromptText(res.pastePrompt);
+  };
 
   const refreshShizuku = async () => {
     if (!nativeAndroid) return;
@@ -62,8 +75,39 @@ export function CommandsView({
 
   useEffect(() => {
     void refreshShizuku();
+    void refreshBugReports();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleSaveBugReportFile = async () => {
+    setBugFileFeedback('');
+    if (!nativeAndroid) {
+      const blob = new Blob([bugPromptText + '\n'], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'A2Tune_BugReport_v2.5.txt';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setBugFileFeedback('Saved A2Tune_BugReport_v2.5.txt');
+      return;
+    }
+    const res = await exportBugReportFileNative();
+    setBugPromptText(res.pastePrompt);
+    setBugFileFeedback(
+      res.saved
+        ? `Saved bug report file to ${res.path}`
+        : 'Could not write Downloads file — use Copy Fix Prompt instead.',
+    );
+  };
+
+  const handleClearBugReports = async () => {
+    await clearBugReportsNative();
+    await refreshBugReports();
+    setBugFileFeedback('Cleared stored runtime bug reports.');
+  };
 
   const handleConnectShizuku = async () => {
     setShizukuFeedback('');
@@ -351,17 +395,17 @@ export function CommandsView({
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
               <Shield className="w-4 h-4" />
-              <span>Shizuku Connection &amp; Android APK v2.4</span>
+              <span>Shizuku Connection &amp; Android APK v2.5</span>
             </div>
             <h2 className="mt-1 text-base font-semibold text-white">
               {nativeAndroid
-                ? 'On-Device Shizuku Bridge (v2.4)'
-                : 'Get the v2.4 APK on Your Phone (No PC Needed)'}
+                ? 'On-Device Shizuku Bridge (v2.5)'
+                : 'Get the v2.5 APK on Your Phone (No PC Needed)'}
             </h2>
             <p className="mt-1 text-xs text-slate-400 leading-relaxed">
               {nativeAndroid
-                ? 'Connect Shizuku once to grant overlay, Usage Stats, WRITE_SECURE_SETTINGS (for Monster Mode Don’t keep activities), and battery whitelist permanently. After setup, the lightweight watcher runs even with Shizuku turned OFF, automatic Focus Mode activates on game start (and turns OFF on close), and Accessibility clears >20 MB App Info caches automatically.'
-                : 'The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK v2.4 workflow are already built into this project so you can compile the APK in the cloud directly from your phone.'}
+                ? 'Connect Shizuku once to grant overlay, Usage Stats, WRITE_SECURE_SETTINGS (for Monster Mode Don’t keep activities), and battery whitelist permanently. After setup, the lightweight watcher shares the Shizuku binder across processes, toggles Digital Wellbeing Focus Mode automatically, lets you view & force-close running non-system BG services in the sidebar, and records automatic bug reports if any issue happens.'
+                : 'The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK v2.5 workflow are already built into this project so you can compile the APK in the cloud directly from your phone.'}
             </p>
           </div>
           {nativeAndroid && (
@@ -500,6 +544,94 @@ export function CommandsView({
           <li>Inside the A2 Tune APK, tap Connect Shizuku above (or paste commands into aShell / Termux).</li>
           <li>System apps stay untouched because the script only targets third-party packages (<span className="font-mono text-slate-200">pm list packages -3</span>).</li>
         </ol>
+      </section>
+
+      {/* Automatic Runtime Bug Report & Pasteable Fix Prompt */}
+      <section className="rounded-2xl bg-[#13171D] border border-amber-500/30 p-6 space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
+              <AlertTriangle className="w-4 h-4" />
+              <span>Runtime Bug Report &amp; Paste-Ready Fix Prompt (v2.5)</span>
+            </div>
+            <h3 className="mt-1 text-base font-semibold text-white">
+              {bugReports.length > 0
+                ? `${bugReports.length} runtime issue(s) captured automatically`
+                : 'Automatic Failure & Halfway-Stop Recorder'}
+            </h3>
+            <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+              If Focus Mode fails to turn on, Monster Mode fails to toggle Don&apos;t keep activities, or Android stops the booster halfway, A2 Tune saves a compact diagnostic file and generates a ready-to-paste prompt you can send right here to fix it.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void copyText(bugPromptText, 'bug-prompt')}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-amber-300 transition-colors cursor-pointer"
+            >
+              {copiedId === 'bug-prompt' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedId === 'bug-prompt' ? 'Prompt Copied' : 'Copy Fix Prompt'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSaveBugReportFile()}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.08] px-3.5 py-2 text-xs font-medium text-slate-100 hover:bg-white/[0.14] transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Save .txt File
+            </button>
+            <button
+              type="button"
+              onClick={() => void refreshBugReports()}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/[0.12] transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
+            </button>
+            {bugReports.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleClearBugReports()}
+                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 border border-red-500/35 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-500/25 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        {bugFileFeedback && (
+          <p className="text-xs text-emerald-300" role="status">
+            {bugFileFeedback}
+          </p>
+        )}
+
+        {bugReports.length > 0 && (
+          <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+            {bugReports.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-xl bg-[#0B0D10] border border-white/[0.07] p-3 text-xs space-y-1"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-amber-300">
+                    [{item.category}] {item.title}
+                  </span>
+                  <span className="font-mono text-[10.5px] text-slate-500">{item.timeLabel}</span>
+                </div>
+                <p className="text-slate-300 break-words">{item.detail}</p>
+                <p className="font-mono text-[10.5px] text-slate-500">
+                  RAM: {item.freeRamMb} MB · Shizuku: {item.shizukuGranted ? 'ON' : 'OFF'} · DontKeep: {item.alwaysFinishActivities} · Mode: {item.mode}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <pre className="overflow-x-auto rounded-xl bg-[#0B0D10] border border-white/[0.06] px-4 py-3 font-mono text-[11px] text-slate-300 leading-relaxed whitespace-pre-wrap">
+          <code>{bugPromptText || 'No runtime issues captured yet.'}</code>
+        </pre>
       </section>
 
       {/* APK + Shizuku PDF Builder Card */}

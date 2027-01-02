@@ -64,6 +64,8 @@ public class ShizukuBridgePlugin extends Plugin {
     private PluginCall pendingPermissionCall;
     private long lastCpuTotal = -1L;
     private long lastCpuIdle = -1L;
+    private long lastGpuShizukuPollMs = 0L;
+    private int lastGpuShizukuValue = -1;
 
     private final Shizuku.OnRequestPermissionResultListener permissionResultListener =
             (requestCode, grantResult) -> {
@@ -300,7 +302,7 @@ public class ShizukuBridgePlugin extends Plugin {
         res.put("standaloneReady", overlayAllowed && usageAllowed);
         res.put("setupCompleted", setupDone || (overlayAllowed && usageAllowed && writeSecureAllowed));
         res.put("accessibilityEnabled", isCacheAccessibilityEnabled(ctx));
-        res.put("versionName", "2.4");
+        res.put("versionName", "2.5");
         res.put("watcherEnabled", prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false));
         res.put("watcherRunning", watcherRunningNow);
         res.put("activeGamePackage", activeGamePkg);
@@ -404,8 +406,30 @@ public class ShizukuBridgePlugin extends Plugin {
         return -1;
     }
 
+    private int readGpuDevfreqPercent() {
+        try {
+            java.io.File devfreqDir = new java.io.File("/sys/class/devfreq");
+            java.io.File[] children = devfreqDir.listFiles();
+            if (children != null) {
+                for (java.io.File sub : children) {
+                    String low = sub.getName().toLowerCase(Locale.US);
+                    if (low.contains("gpu") || low.contains("mali") || low.contains("pvr") || low.contains("13000000")) {
+                        int cur = readFirstIntFile(new java.io.File(sub, "cur_freq").getAbsolutePath());
+                        int max = readFirstIntFile(new java.io.File(sub, "max_freq").getAbsolutePath());
+                        if (cur > 0 && max > 0) {
+                            return Math.max(5, Math.min(100, Math.round((cur * 100f) / max)));
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
     private int readGpuUsagePercent() {
         int raw = readFirstIntFile(
+                "/sys/module/pvrsrvkm/parameters/gpu_utilization",
                 "/sys/module/ged/parameters/gpu_busy",
                 "/sys/kernel/ged/hal/gpu_utilization",
                 "/proc/mali/utilization",
@@ -413,6 +437,33 @@ public class ShizukuBridgePlugin extends Plugin {
         );
         if (raw >= 0 && raw <= 100) {
             return raw;
+        }
+        int devfreq = readGpuDevfreqPercent();
+        if (devfreq >= 0 && devfreq <= 100) {
+            return devfreq;
+        }
+        long now = System.currentTimeMillis();
+        if ((now - lastGpuShizukuPollMs) >= 1500L && ShizukuHolder.hasPermission(getContext())) {
+            lastGpuShizukuPollMs = now;
+            String shRaw = ShizukuHolder.exec(
+                    getContext(),
+                    "cat /sys/module/pvrsrvkm/parameters/gpu_utilization /sys/module/ged/parameters/gpu_busy /sys/kernel/ged/hal/gpu_utilization 2>/dev/null | head -n 1"
+            );
+            if (shRaw != null && !shRaw.startsWith("ERROR:")) {
+                String digits = shRaw.trim().replaceAll("[^0-9].*$", "");
+                if (!digits.isEmpty()) {
+                    try {
+                        int val = Integer.parseInt(digits);
+                        if (val >= 0 && val <= 100) {
+                            lastGpuShizukuValue = val;
+                            return val;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        } else if (lastGpuShizukuValue >= 0 && (now - lastGpuShizukuPollMs) < 4000L) {
+            return lastGpuShizukuValue;
         }
         return -1;
     }
@@ -1418,12 +1469,12 @@ public class ShizukuBridgePlugin extends Plugin {
                 .getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
         WatcherConfigStore.syncPrefsToFile(getContext(), allPrefs);
 
-        if (!prevMode.equals(mode)) {
+        if (!prevMode.equals(mode) || "monster".equals(mode)) {
             final Context appCtx = getContext().getApplicationContext();
             executor.execute(() -> GameWatcherService.syncDeveloperDontKeepActivities(
                     appCtx,
                     mode,
-                    ShizukuHolder.hasPermission()
+                    ShizukuHolder.hasPermission(appCtx)
             ));
         }
 
@@ -1570,6 +1621,70 @@ public class ShizukuBridgePlugin extends Plugin {
         JSObject res = new JSObject();
         res.put("watcherEnabled", enabled);
         call.resolve(res);
+    }
+
+    @PluginMethod
+    public void getBugReports(PluginCall call) {
+        executor.execute(() -> {
+            Context ctx = getContext();
+            SharedPreferences p = ctx.getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
+            String mode = p.getString(GameWatcherService.KEY_MODE, "balanced");
+            WatcherConfigStore.WatcherRuntimeState rt = WatcherConfigStore.readRuntimeState(ctx);
+            String activePkg = rt.activeGamePkg != null ? rt.activeGamePkg : GameWatcherService.getCurrentActiveGamePkg();
+
+            JSONArray rawArr = BugReportStore.getBugReports(ctx);
+            JSArray reports = new JSArray();
+            for (int i = 0; i < rawArr.length(); i++) {
+                org.json.JSONObject item = rawArr.optJSONObject(i);
+                if (item == null) continue;
+                JSObject obj = new JSObject();
+                obj.put("id", item.optString("id"));
+                obj.put("timestampMs", item.optLong("timestampMs", 0L));
+                obj.put("timeLabel", item.optString("timeLabel"));
+                obj.put("category", item.optString("category"));
+                obj.put("title", item.optString("title"));
+                obj.put("detail", item.optString("detail"));
+                obj.put("mode", item.optString("mode"));
+                obj.put("activeGamePkg", item.optString("activeGamePkg"));
+                obj.put("freeRamMb", item.optLong("freeRamMb", -1L));
+                obj.put("shizukuAvailable", item.optBoolean("shizukuAvailable", false));
+                obj.put("shizukuGranted", item.optBoolean("shizukuGranted", false));
+                obj.put("alwaysFinishActivities", item.optInt("alwaysFinishActivities", -1));
+                reports.put(obj);
+            }
+
+            JSObject res = new JSObject();
+            res.put("reports", reports);
+            res.put("pastePrompt", BugReportStore.buildPastePrompt(ctx, mode, activePkg));
+            call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void exportBugReportFile(PluginCall call) {
+        executor.execute(() -> {
+            Context ctx = getContext();
+            SharedPreferences p = ctx.getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
+            String mode = p.getString(GameWatcherService.KEY_MODE, "balanced");
+            WatcherConfigStore.WatcherRuntimeState rt = WatcherConfigStore.readRuntimeState(ctx);
+            String activePkg = rt.activeGamePkg != null ? rt.activeGamePkg : GameWatcherService.getCurrentActiveGamePkg();
+            String savedPath = BugReportStore.exportReportToDownloads(ctx, mode, activePkg);
+            JSObject res = new JSObject();
+            res.put("saved", savedPath != null && !savedPath.isEmpty());
+            res.put("path", savedPath != null ? savedPath : "");
+            res.put("pastePrompt", BugReportStore.buildPastePrompt(ctx, mode, activePkg));
+            call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void clearBugReports(PluginCall call) {
+        executor.execute(() -> {
+            BugReportStore.clearBugReports(getContext());
+            JSObject res = new JSObject();
+            res.put("cleared", true);
+            call.resolve(res);
+        });
     }
 
     private JSONArray sanitizePackageArray(JSArray arr) {

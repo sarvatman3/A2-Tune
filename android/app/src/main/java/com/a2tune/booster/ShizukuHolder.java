@@ -10,6 +10,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import rikka.shizuku.Shizuku;
+import rikka.shizuku.ShizukuProvider;
 
 public final class ShizukuHolder {
     private static volatile IShellService shellService = null;
@@ -17,6 +18,29 @@ public final class ShizukuHolder {
     private static volatile CountDownLatch bindLatch = null;
 
     private ShizukuHolder() {
+    }
+
+    private static void ensureBinderInSecondaryProcess(Context context) {
+        try {
+            if (Shizuku.pingBinder()) {
+                return;
+            }
+            if (!A2TuneApplication.isMainProcess() && context != null) {
+                ShizukuProvider.requestBinderForNonProviderProcess(context.getApplicationContext());
+                for (int i = 0; i < 12; i++) {
+                    if (Shizuku.pingBinder()) {
+                        return;
+                    }
+                    try {
+                        Thread.sleep(45L);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public static boolean isAvailable() {
@@ -36,6 +60,11 @@ public final class ShizukuHolder {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    public static boolean hasPermission(Context context) {
+        ensureBinderInSecondaryProcess(context);
+        return hasPermission();
     }
 
     private static final ServiceConnection USER_SERVICE_CONNECTION = new ServiceConnection() {
@@ -72,24 +101,19 @@ public final class ShizukuHolder {
     }
 
     public static void prewarmAsync(Context context) {
-        if (!hasPermission()) {
-            return;
-        }
-        try {
-            if (shellService != null && shellService.asBinder().pingBinder()) {
+        final Context appCtx = context.getApplicationContext();
+        Thread t = new Thread(() -> {
+            if (!hasPermission(appCtx)) {
                 return;
             }
-        } catch (Throwable ignored) {
-            shellService = null;
-        }
-        final Context appCtx = context.getApplicationContext();
-        Thread t = new Thread(() -> ensureBound(appCtx), "shizuku-prewarm");
+            ensureBound(appCtx);
+        }, "shizuku-prewarm");
         t.setDaemon(true);
         t.start();
     }
 
     public static synchronized IShellService ensureBound(Context context) {
-        if (!hasPermission()) {
+        if (!hasPermission(context)) {
             return null;
         }
         try {

@@ -77,6 +77,32 @@ export interface FastTrimCacheResult extends HeavyCacheScanResult {
   freedLabel: string;
 }
 
+export interface RuntimeBugReport {
+  id: string;
+  timestampMs: number;
+  timeLabel: string;
+  category: string;
+  title: string;
+  detail: string;
+  mode: string;
+  activeGamePkg: string;
+  freeRamMb: number;
+  shizukuAvailable: boolean;
+  shizukuGranted: boolean;
+  alwaysFinishActivities: number;
+}
+
+export interface BugReportsResponse {
+  reports: RuntimeBugReport[];
+  pastePrompt: string;
+}
+
+export interface ExportBugReportResult {
+  saved: boolean;
+  path: string;
+  pastePrompt: string;
+}
+
 interface ShizukuBridgeNativePlugin {
   getStatus(): Promise<ShizukuStatus>;
   getLiveMetrics(): Promise<LiveDeviceMetrics>;
@@ -146,6 +172,9 @@ interface ShizukuBridgeNativePlugin {
   }): Promise<{ synced: boolean }>;
   setWatcherEnabled(options: { enabled: boolean }): Promise<{ watcherEnabled: boolean }>;
   launchApp(options: { packageName: string }): Promise<{ launched: boolean; packageName?: string }>;
+  getBugReports(): Promise<BugReportsResponse>;
+  exportBugReportFile(): Promise<ExportBugReportResult>;
+  clearBugReports(): Promise<{ cleared: boolean }>;
 }
 
 const ShizukuBridgeNative = registerPlugin<ShizukuBridgeNativePlugin>('ShizukuBridge');
@@ -427,6 +456,41 @@ export async function launchNativeApp(packageName: string): Promise<boolean> {
   try {
     const res = await ShizukuBridgeNative.launchApp({ packageName });
     return Boolean(res.launched);
+  } catch {
+    return false;
+  }
+}
+
+export async function getBugReportsNative(): Promise<BugReportsResponse> {
+  if (!isNativeAndroid()) {
+    return {
+      reports: [],
+      pastePrompt: 'Web preview mode — runtime failure logs are captured on Android in A2 Tune v2.5.',
+    };
+  }
+  try {
+    return await ShizukuBridgeNative.getBugReports();
+  } catch {
+    return { reports: [], pastePrompt: 'Could not read bug reports.' };
+  }
+}
+
+export async function exportBugReportFileNative(): Promise<ExportBugReportResult> {
+  if (!isNativeAndroid()) {
+    return {
+      saved: false,
+      path: '',
+      pastePrompt: 'Web preview mode — runtime failure logs are exported to Downloads/A2Tune_BugReport_v2.5.txt on Android.',
+    };
+  }
+  return ShizukuBridgeNative.exportBugReportFile();
+}
+
+export async function clearBugReportsNative(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await ShizukuBridgeNative.clearBugReports();
+    return Boolean(res.cleared);
   } catch {
     return false;
   }

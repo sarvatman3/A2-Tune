@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -22,6 +22,7 @@ import { useDeviceTelemetry } from '../utils/useDeviceTelemetry';
 import {
   clearRamAndCacheNative,
   fastTrimCacheShizukuNative,
+  getBugReportsNative,
   getHeavyCacheAppsNative,
   HeavyCacheApp,
   isNativeAndroid,
@@ -94,7 +95,19 @@ export function BoosterView({
   const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
   const [autoCleaningActive, setAutoCleaningActive] = useState(false);
   const [hasScannedCache, setHasScannedCache] = useState(false);
+  const [bugCount, setBugCount] = useState(0);
+  const [latestBugTitle, setLatestBugTitle] = useState<string>('');
   const telemetry = useDeviceTelemetry();
+
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    void getBugReportsNative().then((res) => {
+      setBugCount(res.reports.length);
+      if (res.reports.length > 0) {
+        setLatestBugTitle(res.reports[0].title);
+      }
+    });
+  }, []);
 
   const applyScanSelection = (
     apps: HeavyCacheApp[],
@@ -109,7 +122,7 @@ export function BoosterView({
   const scanHeavyCaches = async (overrideIncludeSystem?: boolean) => {
     const sysFlag = overrideIncludeSystem ?? includeSystemApps;
     if (!isNativeAndroid()) {
-      setCleanMessage('Preview mode — install APK v2.4 to scan real app caches via Usage Access.');
+      setCleanMessage('Preview mode — install APK v2.5 to scan real app caches via Usage Access.');
       return;
     }
     setScanningHeavy(true);
@@ -291,7 +304,7 @@ export function BoosterView({
           setCleanMessage('Cleanup finished.');
         }
       } else {
-        setCleanMessage('Preview mode — install APK v2.4 to trim real Android RAM & app caches.');
+        setCleanMessage('Preview mode — install APK v2.5 to trim real Android RAM & app caches.');
       }
     } finally {
       setCleaningNow(false);
@@ -317,6 +330,27 @@ export function BoosterView({
 
   return (
     <div className="space-y-8">
+      {bugCount > 0 && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-amber-500/10 border border-amber-500/35 px-4 py-3 text-xs text-amber-100"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="truncate">
+              {bugCount} runtime issue(s) saved: <strong>{latestBugTitle}</strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenCommands}
+            className="rounded-lg bg-amber-400 px-3 py-1.5 text-[11px] font-semibold text-[#0B0D10] hover:bg-amber-300 cursor-pointer shrink-0"
+          >
+            View Bug Report &amp; Copy Prompt
+          </button>
+        </div>
+      )}
+
       {exitNotice && (
         <div
           role="status"

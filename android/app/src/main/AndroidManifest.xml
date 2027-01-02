@@ -4,6 +4,10 @@
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.google.android.apps.wellbeing" />
+        <intent>
+            <action android:name="android.service.quicksettings.action.QS_TILE" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

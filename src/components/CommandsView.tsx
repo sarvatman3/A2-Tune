@@ -351,17 +351,17 @@ export function CommandsView({
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
               <Shield className="w-4 h-4" />
-              <span>Shizuku Connection &amp; Android APK v2.2</span>
+              <span>Shizuku Connection &amp; Android APK v2.3</span>
             </div>
             <h2 className="mt-1 text-base font-semibold text-white">
               {nativeAndroid
-                ? 'On-Device Shizuku Bridge (v2.2)'
-                : 'Get the v2.2 APK on Your Phone (No PC Needed)'}
+                ? 'On-Device Shizuku Bridge (v2.3)'
+                : 'Get the v2.3 APK on Your Phone (No PC Needed)'}
             </h2>
             <p className="mt-1 text-xs text-slate-400 leading-relaxed">
               {nativeAndroid
                 ? 'Connect Shizuku once to grant overlay, Usage Stats, WRITE_SECURE_SETTINGS (for Monster Mode Don’t keep activities), and battery whitelist permanently. After setup, the lightweight watcher runs even with Shizuku turned OFF, automatic Focus Mode activates on game start (and turns OFF on close), and Accessibility clears >20 MB App Info caches automatically.'
-                : 'The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK v2.2 workflow are already built into this project so you can compile the APK in the cloud directly from your phone.'}
+                : 'The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK v2.3 workflow are already built into this project so you can compile the APK in the cloud directly from your phone.'}
             </p>
           </div>
           {nativeAndroid && (

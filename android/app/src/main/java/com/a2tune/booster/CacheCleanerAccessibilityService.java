@@ -82,9 +82,26 @@ public class CacheCleanerAccessibilityService extends AccessibilityService {
         ensureNotificationChannel();
     }
 
+    @SuppressWarnings("deprecation")
+    private boolean isWatcherProcessAlive() {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                for (android.app.ActivityManager.RunningServiceInfo rsi : am.getRunningServices(100)) {
+                    if (rsi.service != null
+                            && GameWatcherService.class.getName().equals(rsi.service.getClassName())) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     private void maybeEnsureWatcherRunning(boolean force) {
         long now = System.currentTimeMillis();
-        if (!force && (now - lastWatchdogCheckMs) < 20_000L) {
+        if (!force && (now - lastWatchdogCheckMs) < 5_000L) {
             return;
         }
         lastWatchdogCheckMs = now;
@@ -96,7 +113,7 @@ public class CacheCleanerAccessibilityService extends AccessibilityService {
             );
             if (!enabled) return;
             WatcherConfigStore.WatcherRuntimeState rt = WatcherConfigStore.readRuntimeState(this);
-            boolean alive = rt.running && (now - rt.updatedAtMs) < 45_000L;
+            boolean alive = isWatcherProcessAlive() || (rt.running && (now - rt.updatedAtMs) < 20_000L);
             if (!alive) {
                 Intent serviceIntent = new Intent(this, GameWatcherService.class);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

@@ -110,6 +110,7 @@ public class ShizukuBridgePlugin extends Plugin {
                         + "cmd appops set " + pkg + " INSTANT_APP_START_FOREGROUND allow 2>/dev/null; "
                         + "cmd appops set " + pkg + " SCHEDULE_EXACT_ALARM allow 2>/dev/null; "
                         + "cmd appops set " + pkg + " AUTO_REVOKE_PERMISSIONS_IF_UNUSED ignore 2>/dev/null; "
+                        + "cmd appops set " + pkg + " ACCESS_NOTIFICATIONS allow 2>/dev/null; "
                         + "cmd appops set " + pkg + " ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null; "
                         + "cmd appops set " + pkg + " WRITE_SECURE_SETTINGS allow 2>/dev/null; "
                         + "pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS 2>/dev/null; "
@@ -117,6 +118,8 @@ public class ShizukuBridgePlugin extends Plugin {
                         + "pm grant " + pkg + " android.permission.PACKAGE_USAGE_STATS 2>/dev/null; "
                         + "cmd notification allow_dnd " + pkg + " 2>/dev/null; "
                         + "dumpsys deviceidle whitelist +" + pkg + " 2>/dev/null; "
+                        + "dumpsys deviceidle whitelist +com.google.android.apps.wellbeing 2>/dev/null; "
+                        + "dumpsys deviceidle whitelist +moe.shizuku.privileged.api 2>/dev/null; "
                         + "am set-inactive " + pkg + " false 2>/dev/null; "
                         + "am set-standby-bucket " + pkg + " active 2>/dev/null; "
                         + "cmd activity set-bg-restriction-level " + pkg + " unrestricted 2>/dev/null"
@@ -297,7 +300,7 @@ public class ShizukuBridgePlugin extends Plugin {
         res.put("standaloneReady", overlayAllowed && usageAllowed);
         res.put("setupCompleted", setupDone || (overlayAllowed && usageAllowed && writeSecureAllowed));
         res.put("accessibilityEnabled", isCacheAccessibilityEnabled(ctx));
-        res.put("versionName", "2.2");
+        res.put("versionName", "2.3");
         res.put("watcherEnabled", prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false));
         res.put("watcherRunning", watcherRunningNow);
         res.put("activeGamePackage", activeGamePkg);
@@ -479,12 +482,45 @@ public class ShizukuBridgePlugin extends Plugin {
         });
     }
 
+    private void addCoreInfrastructureProtected(Context ctx, Set<String> skip) {
+        skip.add(ctx.getPackageName());
+        skip.add("moe.shizuku.privileged.api");
+        skip.add("rikka.shizuku");
+        skip.add("com.google.android.apps.wellbeing");
+        skip.add("com.google.android.gms");
+        skip.add("com.android.vending");
+        skip.add("com.google.android.play.games");
+        skip.add("com.google.android.webview");
+        skip.add("com.android.webview");
+        skip.add("com.android.systemui");
+        skip.add("com.miui.securitycenter");
+        try {
+            String ime = Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+            if (ime != null && !ime.isEmpty()) {
+                int slash = ime.indexOf('/');
+                String pkg = slash > 0 ? ime.substring(0, slash) : ime;
+                if (SAFE_PKG.matcher(pkg).matches()) skip.add(pkg);
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN);
+            home.addCategory(Intent.CATEGORY_HOME);
+            ResolveInfo ri = ctx.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+            if (ri != null && ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                String pkg = ri.activityInfo.packageName;
+                if (SAFE_PKG.matcher(pkg).matches() && !"android".equals(pkg)) skip.add(pkg);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     @PluginMethod
     public void clearRamAndCache(PluginCall call) {
         String activeGamePkg = call.getString("activeGamePackage", "");
         JSArray protectedArr = call.getArray("protectedPackages");
         Set<String> skip = new HashSet<>();
-        skip.add(getContext().getPackageName());
+        addCoreInfrastructureProtected(getContext(), skip);
         if (activeGamePkg != null && SAFE_PKG.matcher(activeGamePkg.trim()).matches()) {
             skip.add(activeGamePkg.trim());
         }
@@ -991,7 +1027,7 @@ public class ShizukuBridgePlugin extends Plugin {
         int minMb = call.getInt("minMb", 1);
 
         Set<String> skip = new HashSet<>();
-        skip.add(getContext().getPackageName());
+        addCoreInfrastructureProtected(getContext(), skip);
         if (excludeActiveGame && activeGamePkg != null && SAFE_PKG.matcher(activeGamePkg.trim()).matches()) {
             skip.add(activeGamePkg.trim());
         }

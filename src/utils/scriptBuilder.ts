@@ -35,7 +35,13 @@ export function buildClearNonSystemCacheCommand(
   protectedPackages: string[],
   prefixAdb: boolean,
 ): string {
-  const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages].join(' ');
+  const skipList = [
+    activeGamePkg,
+    'com.a2tune.booster',
+    'moe.shizuku.privileged.api',
+    'com.google.android.apps.wellbeing',
+    ...protectedPackages,
+  ].join(' ');
   const inner = `SKIP="${skipList}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 9223372036854775807 2>/dev/null; cmd package trim-caches 9223372036854775807 2>/dev/null`;
   return prefixAdb ? `adb shell '${inner}'` : inner;
 }
@@ -45,7 +51,13 @@ export function buildCloseRunningBgExceptProtectedCommand(
   protectedPackages: string[],
   prefixAdb: boolean,
 ): string {
-  const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages].join(' ');
+  const skipList = [
+    activeGamePkg,
+    'com.a2tune.booster',
+    'moe.shizuku.privileged.api',
+    'com.google.android.apps.wellbeing',
+    ...protectedPackages,
+  ].join(' ');
   const inner = `SKIP="${skipList}"; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; done`;
   return prefixAdb ? `adb shell '${inner}'` : inner;
 }
@@ -61,7 +73,12 @@ export function buildAutoLifecycleCommands(
   const profile = MODE_PROFILES[mode];
   const libraryPackages = games.map((g) => g.packageName).join(' ');
   const restrictedList = restrictedPackages.filter((p) => !protectedPackages.includes(p)).join(' ');
-  const protectedList = ['com.a2tune.booster', ...protectedPackages].join(' ');
+  const protectedList = [
+    'com.a2tune.booster',
+    'moe.shizuku.privileged.api',
+    'com.google.android.apps.wellbeing',
+    ...protectedPackages,
+  ].join(' ');
   const scale = settings.downscaleFactor.toFixed(2);
   const fps = 60;
 

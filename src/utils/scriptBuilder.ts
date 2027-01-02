@@ -36,7 +36,7 @@ export function buildClearNonSystemCacheCommand(
   prefixAdb: boolean,
 ): string {
   const skipList = [activeGamePkg, 'com.a2tune.booster', ...protectedPackages].join(' ');
-  const inner = `SKIP="${skipList}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 40000000000 2>/dev/null; pm trim-caches 999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 40000000000 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`;
+  const inner = `SKIP="${skipList}"; PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac; for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done; pm trim-caches 9223372036854775807 2>/dev/null; cmd package trim-caches 9223372036854775807 2>/dev/null`;
   return prefixAdb ? `adb shell '${inner}'` : inner;
 }
 
@@ -63,23 +63,26 @@ export function buildAutoLifecycleCommands(
   const restrictedList = restrictedPackages.filter((p) => !protectedPackages.includes(p)).join(' ');
   const protectedList = ['com.a2tune.booster', ...protectedPackages].join(' ');
   const scale = settings.downscaleFactor.toFixed(2);
-  const fps = settings.refreshTarget;
+  const fps = 60;
 
   const activateSnippet = [
     `cmd game mode ${profile.androidGameMode} "$ACTIVE_PKG"`,
     `device_config put game_overlay "$ACTIVE_PKG" mode=${profile.androidOverlayMode},downscaleFactor=${scale},fps=${fps}`,
+    `settings put system peak_refresh_rate 120.0; settings put system min_refresh_rate 60.0; settings put system user_refresh_rate 60.0`,
     `cmd power set-fixed-performance-mode-enabled ${profile.fixedPerfMode ? 'true' : 'false'}`,
     mode === 'monster'
       ? `settings put global always_finish_activities 1`
-      : '# Balanced/Normal leaves always_finish_activities OFF (normal multitasking)',
-    settings.blockNotificationsDnd
-      ? `cmd notification set_dnd on 2>/dev/null || settings put global zen_mode 1`
-      : '# Do Not Disturb notification blocking is OFF',
+      : `settings put global always_finish_activities 0`,
+    `# Focus Mode ON automatically: Digital Wellbeing Focus tile + silence alerts + pause restricted apps`,
+    `cmd notification set_dnd priority 2>/dev/null || cmd notification set_dnd on 2>/dev/null; settings put global zen_mode 1 2>/dev/null`,
+    restrictedList
+      ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then pm suspend --user 0 "$app" 2>/dev/null; fi; done`
+      : '# No additional restricted apps to pause during Focus Mode',
     `# Stage 2 & 3: Force-stop unprotected non-system apps FIRST, then clear external + App Info cache (never bare pm clear)`,
     `SKIP="$ACTIVE_PKG ${protectedList}"`,
     `PM_HELP=$(pm help 2>&1); HAS_CACHE_ONLY=0; case "$PM_HELP" in *--cache-only*) HAS_CACHE_ONLY=1 ;; esac`,
     `for app in $(pm list packages -3 | sed 's/package://g'); do case " $SKIP " in *" $app "*) continue ;; esac; am force-stop "$app" 2>/dev/null; rm -rf "/sdcard/Android/data/$app/cache/"* "/sdcard/Android/data/$app/code_cache/"* 2>/dev/null; if [ "$HAS_CACHE_ONLY" = "1" ]; then (pm clear --cache-only --user 0 "$app" 2>/dev/null || pm clear --cache-only "$app" 2>/dev/null); fi; done`,
-    `pm trim-caches 40000000000 2>/dev/null; pm trim-caches 999999999999 2>/dev/null; pm trim-caches 999G 2>/dev/null; cmd package trim-caches 40000000000 2>/dev/null; cmd package trim-caches 999G 2>/dev/null`,
+    `pm trim-caches 9223372036854775807 2>/dev/null; cmd package trim-caches 9223372036854775807 2>/dev/null`,
     restrictedList
       ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND ignore; am set-standby-bucket "$app" restricted; fi; done`
       : '# No additional non-system apps marked for game-time background lock',
@@ -89,11 +92,10 @@ export function buildAutoLifecycleCommands(
     `cmd game mode standard "$ACTIVE_PKG"`,
     `cmd power set-fixed-performance-mode-enabled false`,
     `settings put global always_finish_activities 0`,
-    settings.blockNotificationsDnd
-      ? `cmd notification set_dnd off 2>/dev/null || settings put global zen_mode 0`
-      : '# Do Not Disturb left untouched',
+    `# Focus Mode OFF automatically: restore notifications & unsuspend paused apps`,
+    `cmd notification set_dnd off 2>/dev/null || settings put global zen_mode 0`,
     restrictedList
-      ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then cmd appops set "$app" RUN_ANY_IN_BACKGROUND allow; am set-standby-bucket "$app" active; fi; done`
+      ? `for app in ${restrictedList}; do if pm list packages -3 | grep -qx "package:$app"; then pm unsuspend --user 0 "$app" 2>/dev/null; cmd appops set "$app" RUN_ANY_IN_BACKGROUND allow; am set-standby-bucket "$app" active; fi; done`
       : '# No restricted apps to restore',
   ].join('\n    ');
 
@@ -142,7 +144,7 @@ export function buildApplyCommands(
   const pkg = game?.packageName.trim() || 'com.dts.freefireth';
   const prefix = prefixAdb ? 'adb shell ' : '';
   const scale = settings.downscaleFactor.toFixed(2);
-  const fps = settings.refreshTarget;
+  const fps = 60;
   const effectiveRestricted = restrictedPackages.filter((p) => !protectedPackages.includes(p));
 
   const items: CommandItem[] = [
@@ -155,8 +157,8 @@ export function buildApplyCommands(
     },
     {
       id: 'game-overlay',
-      title: 'Resolution scale & FPS pacing',
-      purpose: `Renders ${pkg} at ${scale}× scale (${Math.round(720 * settings.downscaleFactor)}×${Math.round(1600 * settings.downscaleFactor)}) with a ${fps} FPS pacing cap.`,
+      title: 'Resolution scale & max refresh rate',
+      purpose: `Renders ${pkg} at ${scale}× scale (${Math.round(720 * settings.downscaleFactor)}×${Math.round(1600 * settings.downscaleFactor)}) at maximum panel refresh rate (${fps} Hz).`,
       command: `${prefix}device_config put game_overlay ${pkg} mode=${profile.androidOverlayMode},downscaleFactor=${scale},fps=${fps}`,
       safeToRevert: true,
     },

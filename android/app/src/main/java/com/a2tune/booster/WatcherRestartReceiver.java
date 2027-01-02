@@ -16,7 +16,10 @@ public class WatcherRestartReceiver extends BroadcastReceiver {
         }
         String action = intent.getAction();
         if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
+                && !Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
+                && !"android.intent.action.QUICKBOOT_POWERON".equals(action)
                 && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
+                && !Intent.ACTION_USER_PRESENT.equals(action)
                 && !ACTION_RESTART_WATCHER.equals(action)) {
             return;
         }
@@ -28,17 +31,23 @@ public class WatcherRestartReceiver extends BroadcastReceiver {
                 prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false)
         );
         if (!enabled) {
+            WatcherKeepAliveJobService.cancelAll(context);
             return;
         }
 
-        try {
-            Intent serviceIntent = new Intent(context, GameWatcherService.class);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(serviceIntent);
-            } else {
-                context.startService(serviceIntent);
+        WatcherKeepAliveJobService.schedulePeriodic(context);
+
+        if (ACTION_RESTART_WATCHER.equals(action) || !GameWatcherService.isServiceRunning()) {
+            try {
+                Intent serviceIntent = new Intent(context, GameWatcherService.class);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(serviceIntent);
+                } else {
+                    context.startService(serviceIntent);
+                }
+            } catch (Exception ignored) {
+                WatcherKeepAliveJobService.scheduleImmediateRevive(context, 1000L);
             }
-        } catch (Exception ignored) {
         }
     }
 }

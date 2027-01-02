@@ -45,8 +45,9 @@ public final class ShizukuHolder {
                 shellService = IShellService.Stub.asInterface(binder);
             }
             binding = false;
-            if (bindLatch != null) {
-                bindLatch.countDown();
+            CountDownLatch latch = bindLatch;
+            if (latch != null) {
+                latch.countDown();
             }
         }
 
@@ -54,25 +55,51 @@ public final class ShizukuHolder {
         public void onServiceDisconnected(ComponentName name) {
             shellService = null;
             binding = false;
+            CountDownLatch latch = bindLatch;
+            if (latch != null) {
+                latch.countDown();
+            }
         }
     };
 
     private static Shizuku.UserServiceArgs buildArgs(Context context) {
         return new Shizuku.UserServiceArgs(
                 new ComponentName(context.getPackageName(), ShellUserService.class.getName()))
-                .daemon(false)
+                .daemon(true)
                 .processNameSuffix("shell")
                 .debuggable(false)
-                .version(1);
+                .version(2);
+    }
+
+    public static void prewarmAsync(Context context) {
+        if (!hasPermission()) {
+            return;
+        }
+        try {
+            if (shellService != null && shellService.asBinder().pingBinder()) {
+                return;
+            }
+        } catch (Throwable ignored) {
+            shellService = null;
+        }
+        final Context appCtx = context.getApplicationContext();
+        Thread t = new Thread(() -> ensureBound(appCtx), "shizuku-prewarm");
+        t.setDaemon(true);
+        t.start();
     }
 
     public static synchronized IShellService ensureBound(Context context) {
         if (!hasPermission()) {
             return null;
         }
-        if (shellService != null && shellService.asBinder().pingBinder()) {
-            return shellService;
+        try {
+            if (shellService != null && shellService.asBinder().pingBinder()) {
+                return shellService;
+            }
+        } catch (Throwable ignored) {
+            shellService = null;
         }
+
         if (!binding) {
             binding = true;
             bindLatch = new CountDownLatch(1);
@@ -83,15 +110,23 @@ public final class ShizukuHolder {
                 if (bindLatch != null) {
                     bindLatch.countDown();
                 }
+                bindLatch = null;
                 return null;
             }
         }
-        if (bindLatch != null) {
+
+        CountDownLatch latch = bindLatch;
+        if (latch != null) {
             try {
-                bindLatch.await(4, TimeUnit.SECONDS);
+                latch.await(1500, TimeUnit.MILLISECONDS);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
+        }
+        // Prevent permanent sticky binding=true deadlock if service failed to respond in time
+        if (shellService == null) {
+            binding = false;
+            bindLatch = null;
         }
         return shellService;
     }
@@ -105,7 +140,20 @@ public final class ShizukuHolder {
             String out = service.runCommand(command);
             return out != null ? out : "";
         } catch (Throwable t) {
+            // Rebind once if binder died mid-session
             shellService = null;
+            binding = false;
+            bindLatch = null;
+            IShellService rebound = ensureBound(context);
+            if (rebound != null) {
+                try {
+                    String retryOut = rebound.runCommand(command);
+                    return retryOut != null ? retryOut : "";
+                } catch (Throwable t2) {
+                    shellService = null;
+                    return "ERROR: " + t2.getMessage();
+                }
+            }
             return "ERROR: " + t.getMessage();
         }
     }

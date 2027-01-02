@@ -25,7 +25,6 @@ import {
   listThirdPartyAppsViaShizuku,
   runShizukuCommand,
   setDoNotDisturbViaShizuku,
-  setNativeWatcherEnabled,
   syncNativeBoosterConfig,
 } from './utils/shizukuBridge';
 import { buildStopSingleAppCommand } from './utils/scriptBuilder';
@@ -104,6 +103,7 @@ function loadPersistedState(): PersistedState {
       const settings: TunerSettings = {
         ...getDefaultSettings(mode),
         ...(parsed.settings ?? {}),
+        refreshTarget: 60,
       };
       return { mode, activeGameId, games, bgApps, settings, presetsCleanedV2: true };
     }
@@ -482,7 +482,7 @@ export default function App() {
         ...getDefaultSettings(chosen.selectedMode),
         ...preserveUserPrefs(prev),
         downscaleFactor: chosen.downscaleFactor,
-        refreshTarget: chosen.targetFps,
+        refreshTarget: 60,
       }));
     }
   };
@@ -494,7 +494,7 @@ export default function App() {
       ...getDefaultSettings(game.selectedMode),
       ...preserveUserPrefs(prev),
       downscaleFactor: game.downscaleFactor,
-      refreshTarget: game.targetFps,
+      refreshTarget: 60,
     }));
     setActiveTab('booster');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -513,7 +513,7 @@ export default function App() {
       ...getDefaultSettings(target.selectedMode),
       ...preserveUserPrefs(prev),
       downscaleFactor: target.downscaleFactor,
-      refreshTarget: target.targetFps,
+      refreshTarget: 60,
     }));
     // Snapshot running non-system apps to close (excluding active game and protected apps)
     const appsToClose = bgApps.filter(
@@ -535,7 +535,13 @@ export default function App() {
       }),
     );
     if (isNativeAndroid()) {
-      void setNativeWatcherEnabled(true);
+      void launchNativeApp(target.packageName).then((launched) => {
+        if (!launched) {
+          setExitNotice(
+            `Could not open ${target.name}. Please verify ${target.packageName} is installed, or pick your installed game using "Select from Installed Apps".`,
+          );
+        }
+      });
       if (!settings.autoBoostOnLaunch) {
         if (settings.blockNotificationsDnd) {
           void setDoNotDisturbViaShizuku(true);
@@ -547,13 +553,6 @@ export default function App() {
           void closeBackgroundAppsViaShizuku(target.packageName, protectedPackages);
         }
       }
-      void launchNativeApp(target.packageName).then((launched) => {
-        if (!launched) {
-          setExitNotice(
-            `Could not open ${target.name}. Please verify ${target.packageName} is installed, or pick your installed game using "Select from Installed Apps".`,
-          );
-        }
-      });
     } else {
       setLaunchedGameId(target.id);
     }
@@ -582,24 +581,24 @@ export default function App() {
     const dndNote = settings.blockNotificationsDnd ? ' · Notifications unblocked (DND OFF)' : '';
     setExitNotice(
       restoredCount > 0
-        ? `${closedName} closed · Booster inactive · ${restoredCount} restricted app(s) returned to normal${dndNote}`
-        : `${closedName} closed · Booster inactive (normal phone mode)${dndNote}`,
+        ? `${closedName} closed · Booster stopped · Focus Mode OFF · ${restoredCount} restricted app(s) returned to normal${dndNote}`
+        : `${closedName} closed · Booster stopped · Focus Mode OFF${dndNote}`,
     );
   };
 
   const handleUpdateSettings = (patch: Partial<TunerSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }));
+    setSettings((prev) => ({ ...prev, ...patch, refreshTarget: 60 }));
     if (boosterActive && patch.blockNotificationsDnd !== undefined && isNativeAndroid()) {
       void setDoNotDisturbViaShizuku(patch.blockNotificationsDnd);
     }
-    if (activeGame && (patch.downscaleFactor !== undefined || patch.refreshTarget !== undefined)) {
+    if (activeGame && patch.downscaleFactor !== undefined) {
       setGames((prev) =>
         prev.map((g) =>
           g.id === activeGame.id
             ? {
                 ...g,
                 downscaleFactor: patch.downscaleFactor ?? g.downscaleFactor,
-                targetFps: patch.refreshTarget ?? g.targetFps,
+                targetFps: 60,
               }
             : g,
         ),
@@ -615,7 +614,7 @@ export default function App() {
         ...getDefaultSettings(patch.selectedMode!),
         ...preserveUserPrefs(prev),
         downscaleFactor: patch.downscaleFactor ?? prev.downscaleFactor,
-        refreshTarget: patch.targetFps ?? prev.refreshTarget,
+        refreshTarget: 60,
       }));
     }
   };
@@ -815,7 +814,7 @@ export default function App() {
       {/* Quiet Footer */}
       <footer className="hidden md:block border-t border-white/[0.06] py-6">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 text-xs text-slate-500">
-          <span>A2 Tune v2.0 · Built for Redmi A2 (2 GB RAM · Helio G36 · 60 Hz LCD)</span>
+          <span>A2 Tune v2.2 · Built for Redmi A2 (2 GB RAM · Helio G36 · Always max refresh)</span>
           <span>Optional DND notification toggle · No call blockers or floating app drawers</span>
         </div>
       </footer>

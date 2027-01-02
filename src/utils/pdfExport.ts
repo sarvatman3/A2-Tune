@@ -42,17 +42,17 @@ Key Requirements (Keep Strictly Preserved):
    - Keep booster INACTIVE in normal standby.
    - Detect foreground library game launch/close every 2s via Shizuku.
    - When a library game opens, show a compact bottom-center Vivo-style horizontal pill/capsule (with 3 progress dots + bottom progress bar) that transitions through 3 stages in the SAME capsule and then slides down to auto-hide:
-     1) "A2 Tune activated" (<Game> · <Mode> Mode)
-     2) "All apps cache memory cleared" (uses \`rm -rf "/sdcard/Android/data/$app/cache/"*\` on \`pm list packages -3\`, never \`pm clear\`, skipping system apps, active game, booster, and protected apps)
+     1) "A2 Tune activated · Focus Mode ON" (<Game> · <Mode> Mode)
+     2) "All apps cache memory cleared" (uses \`rm -rf "/sdcard/Android/data/$app/cache/"*\` on \`pm list packages -3\` + \`pm trim-caches 9223372036854775807\` + Accessibility App Info Storage -> Clear cache for >=20 MB caches, skipping system apps, active game, booster, and protected apps)
      3) "Background apps closed" (force-stops running non-system background apps like Instagram via \`am force-stop\`, skipping system apps, active game, booster, and protected apps)
-   - Also optionally turn Do Not Disturb ON to block notifications, and restrict any selected non-system apps.
-   - When the game closes: deactivate booster, turn Do Not Disturb OFF to unblock notifications, and return restricted non-system apps back to normal working.
+   - Automatically turns Focus Mode ON when booster activates (and turns Focus Mode OFF automatically with a prompt when the game closes), plus optionally turns Do Not Disturb ON and restricts selected non-system apps.
+   - When the game closes: deactivate booster, turn Focus Mode OFF & Do Not Disturb OFF, and return restricted non-system apps back to normal working.
 
 3. Vivo-Style In-Game Sideway Sidebar Overlay:
    - Grant overlay permission on Android Go via Shizuku (\`cmd appops set com.a2tune.booster SYSTEM_ALERT_WINDOW allow\`).
    - Sidebar stays hidden until dragged right from the upper-left handle (clear of landscape joysticks), and hides immediately when tapping anywhere outside.
-   - Uses circular CPU & GPU radial dials alongside FPS, Free RAM, Current Time, and Battery %, with boxy grid tiles for Normal/Balanced/Monster modes, 30/45/60 Hz refresh cap, Clear Cache, DND notification block/unblock toggle, and non-system Background Apps controls with Protect toggles.
-   - Keep render downscale at each mode's default silently (no scale control slider shown inside the booster or sidebar).
+   - Uses circular CPU & GPU radial dials alongside FPS, Free RAM, Current Time, and Battery %, with boxy grid tiles for Normal/Balanced/Monster modes, Clear Cache, DND notification block/unblock toggle, and non-system Background Apps controls with Protect toggles.
+   - Always keep refresh rate at maximum supported panel Hz (no refresh cap or scale sliders shown inside the booster or sidebar).
    - Strictly exclude: call rejection, floating apps drawer, screenshot button, screen recorder, and screen animation scale modifiers.
 
 Since I do not have a PC, give me phone-only fixes or GitHub Actions workflow edits if anything needs tweaking.`;

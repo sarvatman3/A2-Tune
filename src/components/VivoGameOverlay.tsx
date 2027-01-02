@@ -17,7 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { BackgroundAppEntry, BoostModeId, GameEntry, RefreshTarget, TunerSettings } from '../types';
+import { BackgroundAppEntry, BoostModeId, GameEntry, TunerSettings } from '../types';
 import { MODE_ORDER, MODE_PROFILES } from '../data/profiles';
 import {
   clearNonSystemCacheViaShizuku,
@@ -45,7 +45,6 @@ interface VivoGameOverlayProps {
 
 const PORTRAIT_SIDEBAR_WIDTH = 292;
 const LANDSCAPE_SIDEBAR_WIDTH = 292;
-const REFRESH_CHOICES: RefreshTarget[] = [30, 45, 60];
 
 interface VivoCircularDialProps {
   label: string;
@@ -156,7 +155,7 @@ export function VivoGameOverlay({
     accentColor?: string;
     exiting: boolean;
   } | null>(null);
-  const [liveFps, setLiveFps] = useState<number>(settings.refreshTarget);
+  const [liveFps, setLiveFps] = useState<number>(60);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const capsuleTimersRef = useRef<number[]>([]);
@@ -221,10 +220,10 @@ export function VivoGameOverlay({
     clearCapsuleTimers();
 
     if (settings.autoBoostOnLaunch) {
-      // Stage 1 (0–1.5s): A2 Tune activated
+      // Stage 1 (0–1.5s): A2 Tune activated + Focus Mode ON
       setCapsuleState({
         key: 1,
-        title: 'A2 Tune activated',
+        title: 'A2 Tune activated · Focus Mode ON',
         detail: `${game.name} · ${initialProfile.label} Mode${dndSuffix}`,
         stageIndex: 0,
         totalStages: 3,
@@ -275,7 +274,7 @@ export function VivoGameOverlay({
       capsuleTimersRef.current = [t2, t3, tExit, tHide];
     } else {
       showPrompt(
-        'A2 Tune activated',
+        'A2 Tune activated · Focus Mode ON',
         `${game.name} · ${initialProfile.label} Mode${dndSuffix}`,
         initialProfile.accentHex,
       );
@@ -300,7 +299,7 @@ export function VivoGameOverlay({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [sidebarOpen, onClose]);
 
-  // Interactive game-stage canvas throttled to chosen refresh target (30/45/60 Hz)
+  // Interactive game-stage canvas running at maximum panel refresh rate
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -312,7 +311,6 @@ export function VivoGameOverlay({
     let sampleStart = lastDraw;
     let frames = 0;
     let angle = 0;
-    const targetInterval = 1000 / settings.refreshTarget;
 
     // Gentle floating target orbs to test smoothness & touch response
     const orbs = [
@@ -323,81 +321,79 @@ export function VivoGameOverlay({
 
     const render = (now: number) => {
       const elapsedDraw = now - lastDraw;
-      if (elapsedDraw >= targetInterval - 1.5) {
-        const dt = Math.min(elapsedDraw / 1000, 0.08);
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const w = canvas.clientWidth;
-        const h = canvas.clientHeight;
-        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-          canvas.width = Math.round(w * dpr);
-          canvas.height = Math.round(h * dpr);
-        }
-
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, w, h);
-
-        // Subtle tactical grid simulating an active 3D/2D game viewport
-        const gridStep = 56;
-        ctx.strokeStyle = 'rgba(255,255,255,0.035)';
-        ctx.lineWidth = 1;
-        for (let gx = 0; gx < w; gx += gridStep) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, h);
-          ctx.stroke();
-        }
-        for (let gy = 0; gy < h; gy += gridStep) {
-          ctx.beginPath();
-          ctx.moveTo(0, gy);
-          ctx.lineTo(w, gy);
-          ctx.stroke();
-        }
-
-        // Center radar sweep / reticle reacting to selected mode accent
-        const cx = w / 2;
-        const cy = h / 2;
-        const ringRadius = Math.min(w, h) * 0.22;
-        angle += dt * (mode === 'monster' ? 1.5 : mode === 'balanced' ? 1.0 : 0.6);
-
-        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(cx, cy, ringRadius, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.strokeStyle = profile.accentHex;
-        ctx.globalAlpha = 0.7;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(cx, cy, ringRadius, angle, angle + Math.PI * 0.45);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-
-        // Moving orbs for inspecting 30 / 45 / 60 Hz frame pacing
-        orbs.forEach((orb) => {
-          orb.x += orb.vx * dt;
-          orb.y += orb.vy * dt;
-          if (orb.x < 0.1 || orb.x > 0.9) orb.vx *= -1;
-          if (orb.y < 0.16 || orb.y > 0.84) orb.vy *= -1;
-
-          const px = orb.x * w;
-          const py = orb.y * h;
-          ctx.fillStyle = profile.accentHex;
-          ctx.globalAlpha = 0.16;
-          ctx.beginPath();
-          ctx.arc(px, py, orb.r * 1.45, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.globalAlpha = 0.85;
-          ctx.beginPath();
-          ctx.arc(px, py, orb.r * 0.55, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.globalAlpha = 1;
-        });
-
-        lastDraw = now;
-        frames += 1;
+      const dt = Math.min(elapsedDraw / 1000, 0.08);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
       }
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle tactical grid simulating an active 3D/2D game viewport
+      const gridStep = 56;
+      ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+      ctx.lineWidth = 1;
+      for (let gx = 0; gx < w; gx += gridStep) {
+        ctx.beginPath();
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, h);
+        ctx.stroke();
+      }
+      for (let gy = 0; gy < h; gy += gridStep) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(w, gy);
+        ctx.stroke();
+      }
+
+      // Center radar sweep / reticle reacting to selected mode accent
+      const cx = w / 2;
+      const cy = h / 2;
+      const ringRadius = Math.min(w, h) * 0.22;
+      angle += dt * (mode === 'monster' ? 1.5 : mode === 'balanced' ? 1.0 : 0.6);
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringRadius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = profile.accentHex;
+      ctx.globalAlpha = 0.7;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringRadius, angle, angle + Math.PI * 0.45);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Moving orbs running at max panel refresh rate
+      orbs.forEach((orb) => {
+        orb.x += orb.vx * dt;
+        orb.y += orb.vy * dt;
+        if (orb.x < 0.1 || orb.x > 0.9) orb.vx *= -1;
+        if (orb.y < 0.16 || orb.y > 0.84) orb.vy *= -1;
+
+        const px = orb.x * w;
+        const py = orb.y * h;
+        ctx.fillStyle = profile.accentHex;
+        ctx.globalAlpha = 0.16;
+        ctx.beginPath();
+        ctx.arc(px, py, orb.r * 1.45, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.arc(px, py, orb.r * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      });
+
+      lastDraw = now;
+      frames += 1;
 
       if (now - sampleStart >= 500) {
         const secs = (now - sampleStart) / 1000;
@@ -411,7 +407,7 @@ export function VivoGameOverlay({
 
     rafId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafId);
-  }, [settings.refreshTarget, mode, profile.accentHex]);
+  }, [mode, profile.accentHex]);
 
   // Left-edge drag gesture handlers (only opens when dragged left -> right)
   const handleEdgePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -517,13 +513,8 @@ export function VivoGameOverlay({
     setBonusRamMb(0);
     showPrompt(
       `${nextProfile.label} Mode active`,
-      `${nextProfile.cpuPercent}% CPU & ${nextProfile.gpuPercent}% GPU target · ${settings.refreshTarget} Hz`,
+      `${nextProfile.cpuPercent}% CPU & ${nextProfile.gpuPercent}% GPU target · Max Hz`,
     );
-  };
-
-  const handleRefreshSwitchInSidebar = (hz: RefreshTarget) => {
-    onUpdateSettings({ refreshTarget: hz });
-    showPrompt(`Refresh target ${hz} Hz`, `Frame pacing set to ${hz} FPS cap`);
   };
 
   const handleToggleDndInSidebar = () => {
@@ -944,37 +935,6 @@ export function VivoGameOverlay({
     </div>
   );
 
-  // Render scale stays hidden at default per user request — only Refresh Cap boxes shown
-  const refreshControls = (
-    <div className="rounded-lg bg-[#090C11]/90 border border-white/[0.1] p-2">
-      <div className="flex items-center justify-between text-[10px] text-slate-400 mb-1.5">
-        <span className="uppercase tracking-wider font-medium">Refresh cap</span>
-        <span className="font-mono tabular-nums text-sky-300 font-semibold">
-          {settings.refreshTarget} Hz
-        </span>
-      </div>
-      <div className="grid grid-cols-3 gap-1.5">
-        {REFRESH_CHOICES.map((hz) => {
-          const active = settings.refreshTarget === hz;
-          return (
-            <button
-              key={hz}
-              type="button"
-              onClick={() => handleRefreshSwitchInSidebar(hz)}
-              className={`min-h-[34px] rounded-md border font-mono text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
-                active
-                  ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
-                  : 'bg-[#0E141C] border-white/[0.09] text-slate-400 hover:border-white/[0.2] hover:text-slate-200'
-              }`}
-            >
-              {hz} Hz
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-
   return (
     <div
       className="fixed inset-0 z-50 bg-[#07090C] text-white select-none overflow-hidden"
@@ -1173,7 +1133,7 @@ export function VivoGameOverlay({
             </div>
           </div>
 
-          {/* Slim Single-Column Vivo Box Grid: Telemetry -> Performance Mode -> Quick Tools -> Refresh Cap */}
+          {/* Slim Single-Column Vivo Box Grid: Telemetry -> Performance Mode -> Quick Tools */}
           <div className="space-y-2">
             {telemetryCard}
             <div>
@@ -1184,7 +1144,6 @@ export function VivoGameOverlay({
             </div>
             {quickToolTiles}
             {bgDrawerOpen && bgAppsSection}
-            {refreshControls}
             <div className="border-t border-white/[0.08] pt-2">
               <button
                 type="button"

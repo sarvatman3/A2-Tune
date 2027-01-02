@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Play, Plus, Trash2, ArrowUpRight } from 'lucide-react';
-import { BoostModeId, GameEntry, RefreshTarget } from '../types';
+import { BoostModeId, GameEntry } from '../types';
 import { MODE_ORDER, MODE_PROFILES } from '../data/profiles';
 import { getResolutionString } from '../utils/scriptBuilder';
 
@@ -32,8 +32,6 @@ export function GamesView({
   const [pkg, setPkg] = useState('');
   const [genre, setGenre] = useState('Action');
   const [selectedMode, setSelectedMode] = useState<BoostModeId>('balanced');
-  const [downscaleFactor, setDownscaleFactor] = useState(0.75);
-  const [targetFps, setTargetFps] = useState<RefreshTarget>(60);
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('landscape');
   const [formError, setFormError] = useState('');
 
@@ -56,7 +54,7 @@ export function GamesView({
       recommendedMode: selectedMode,
       selectedMode,
       downscaleFactor: MODE_PROFILES[selectedMode].defaultScale,
-      targetFps,
+      targetFps: 60,
       orientation,
       notes: 'Custom profile saved locally for Redmi A2.',
     });
@@ -79,7 +77,7 @@ export function GamesView({
             Game profiles
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-slate-400 leading-relaxed">
-            Pick any installed game from your phone to assign its Normal, Balanced, or Monster profile and FPS cap. Tap any game to tune it or launch with the Vivo-style overlay.
+            Pick any installed game from your phone to assign its Normal, Balanced, or Monster profile. Refresh rate stays unlocked at maximum hardware Hz automatically.
           </p>
         </div>
 
@@ -166,7 +164,6 @@ export function GamesView({
                 onChange={(e) => {
                   const m = e.target.value as BoostModeId;
                   setSelectedMode(m);
-                  setDownscaleFactor(MODE_PROFILES[m].defaultScale);
                 }}
                 className="mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
               >
@@ -175,22 +172,6 @@ export function GamesView({
                     {MODE_PROFILES[id].label} ({MODE_PROFILES[id].cpuPercent}% target)
                   </option>
                 ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="game-fps-select" className="block text-xs font-medium text-slate-400">
-                FPS cap
-              </label>
-              <select
-                id="game-fps-select"
-                value={targetFps}
-                onChange={(e) => setTargetFps(Number(e.target.value) as RefreshTarget)}
-                className="mt-1.5 min-h-[44px] w-full rounded-xl bg-[#0B0D10] border border-white/[0.12] px-3.5 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none"
-              >
-                <option value={30} className="bg-[#0B0D10]">30 Hz</option>
-                <option value={45} className="bg-[#0B0D10]">45 Hz</option>
-                <option value={60} className="bg-[#0B0D10]">60 Hz (Panel max)</option>
               </select>
             </div>
             <div>
@@ -330,7 +311,7 @@ export function GamesView({
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3.5 text-xs">
                 <div className="flex flex-wrap items-center gap-2 font-mono text-slate-400 tabular-nums">
                   <span>
-                    {game.downscaleFactor.toFixed(2)}× ({getResolutionString(game.downscaleFactor)}) · {game.targetFps} Hz
+                    {game.downscaleFactor.toFixed(2)}× ({getResolutionString(game.downscaleFactor)}) · Max Hz
                   </span>
                   <button
                     type="button"

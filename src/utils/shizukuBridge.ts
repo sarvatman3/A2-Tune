@@ -16,7 +16,18 @@ export interface ShizukuStatus {
   activeGamePackage: string | null;
   mode?: BoostModeId;
   downscaleFactor?: number;
+  forceGpuRendering?: boolean;
+  disableHwOverlays?: boolean;
+  disableRamExtension?: boolean;
+  blockNotificationsDnd?: boolean;
+  clearRamOnBoost?: boolean;
   ramGuardEnabled?: boolean;
+  showFps?: boolean;
+  showRam?: boolean;
+  showCpuTemp?: boolean;
+  showBatteryTemp?: boolean;
+  showBatteryStatus?: boolean;
+  showClock?: boolean;
 }
 
 export interface LiveDeviceMetrics {
@@ -164,6 +175,7 @@ interface ShizukuBridgeNativePlugin {
     refreshTarget: number;
     forceGpuRendering: boolean;
     disableHwOverlays: boolean;
+    disableRamExtension: boolean;
     blockNotificationsDnd: boolean;
     clearRamOnBoost: boolean;
     ramGuardEnabled: boolean;
@@ -437,6 +449,7 @@ export async function syncNativeBoosterConfig(params: {
     refreshTarget: 60,
     forceGpuRendering: params.settings.forceGpuRendering,
     disableHwOverlays: params.settings.disableHwOverlays,
+    disableRamExtension: params.settings.disableRamExtension ?? true,
     blockNotificationsDnd: params.settings.blockNotificationsDnd,
     clearRamOnBoost: params.settings.clearRamOnBoost ?? true,
     ramGuardEnabled: params.settings.ramGuardEnabled ?? true,
@@ -470,7 +483,7 @@ export async function getBugReportsNative(): Promise<BugReportsResponse> {
   if (!isNativeAndroid()) {
     return {
       reports: [],
-      pastePrompt: 'Web preview mode — runtime failure logs are captured on Android in A2 Tune v2.6.',
+      pastePrompt: 'Web preview mode — runtime failure logs are captured on Android in A2 Tune v2.7.',
     };
   }
   try {
@@ -485,7 +498,7 @@ export async function exportBugReportFileNative(): Promise<ExportBugReportResult
     return {
       saved: false,
       path: '',
-      pastePrompt: 'Web preview mode — runtime failure logs are exported to Downloads/A2Tune_BugReport_v2.6.txt on Android.',
+      pastePrompt: 'Web preview mode — runtime failure logs are exported to Downloads/A2Tune_BugReport_v2.7.txt on Android.',
     };
   }
   return ShizukuBridgeNative.exportBugReportFile();

@@ -115,6 +115,7 @@ public class ShizukuBridgePlugin extends Plugin {
                         + "cmd appops set " + pkg + " ACCESS_NOTIFICATIONS allow 2>/dev/null; "
                         + "cmd appops set " + pkg + " ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null; "
                         + "cmd appops set " + pkg + " WRITE_SECURE_SETTINGS allow 2>/dev/null; "
+                        + "cmd appops set " + pkg + " 10008 allow 2>/dev/null; "
                         + "pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS 2>/dev/null; "
                         + "pm grant " + pkg + " android.permission.POST_NOTIFICATIONS 2>/dev/null; "
                         + "pm grant " + pkg + " android.permission.PACKAGE_USAGE_STATS 2>/dev/null; "
@@ -127,11 +128,13 @@ public class ShizukuBridgePlugin extends Plugin {
                         + "cmd activity set-bg-restriction-level " + pkg + " unrestricted 2>/dev/null"
         );
         enableCacheAccessibilitySafely(ctx, accComponent);
-        if (isOverlayAllowed(ctx) && isUsageStatsAllowed(ctx)) {
+        boolean writeSecureNow = ctx.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                == PackageManager.PERMISSION_GRANTED;
+        if (isOverlayAllowed(ctx) && isUsageStatsAllowed(ctx) && writeSecureNow) {
             ctx.getSharedPreferences(GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putBoolean(KEY_SHIZUKU_SETUP_DONE, true)
-                    .apply();
+                    .commit();
         }
         return out;
     }
@@ -284,7 +287,7 @@ public class ShizukuBridgePlugin extends Plugin {
                 GameWatcherService.PREFS_NAME, Context.MODE_PRIVATE);
         boolean setupDone = prefs.getBoolean(KEY_SHIZUKU_SETUP_DONE, false);
 
-        if (granted && !setupDone) {
+        if (granted && (!setupDone || !writeSecureAllowed)) {
             executor.execute(() -> grantPermanentPermissionsInternal(ctx));
         }
 
@@ -303,13 +306,24 @@ public class ShizukuBridgePlugin extends Plugin {
         res.put("standaloneReady", overlayAllowed && usageAllowed);
         res.put("setupCompleted", setupDone || (overlayAllowed && usageAllowed && writeSecureAllowed));
         res.put("accessibilityEnabled", isCacheAccessibilityEnabled(ctx));
-        res.put("versionName", "2.6");
+        res.put("versionName", "2.7");
         res.put("watcherEnabled", prefs.getBoolean(GameWatcherService.KEY_WATCHER_ENABLED, false));
         res.put("watcherRunning", watcherRunningNow);
         res.put("activeGamePackage", activeGamePkg);
         res.put("mode", prefs.getString(GameWatcherService.KEY_MODE, "balanced"));
         res.put("downscaleFactor", (double) prefs.getFloat(GameWatcherService.KEY_DOWNSCALE, 0.85f));
+        res.put("forceGpuRendering", prefs.getBoolean(GameWatcherService.KEY_FORCE_GPU, true));
+        res.put("disableHwOverlays", prefs.getBoolean(GameWatcherService.KEY_DISABLE_HW_OVERLAYS, false));
+        res.put("disableRamExtension", prefs.getBoolean(GameWatcherService.KEY_DISABLE_RAM_EXTENSION, true));
+        res.put("blockNotificationsDnd", prefs.getBoolean(GameWatcherService.KEY_BLOCK_DND, false));
+        res.put("clearRamOnBoost", prefs.getBoolean(GameWatcherService.KEY_CLEAR_RAM_ON_BOOST, true));
         res.put("ramGuardEnabled", prefs.getBoolean(GameWatcherService.KEY_RAM_GUARD, true));
+        res.put("showFps", prefs.getBoolean(GameWatcherService.KEY_SHOW_FPS, true));
+        res.put("showRam", prefs.getBoolean(GameWatcherService.KEY_SHOW_RAM, true));
+        res.put("showCpuTemp", prefs.getBoolean(GameWatcherService.KEY_SHOW_CPU_TEMP, true));
+        res.put("showBatteryTemp", prefs.getBoolean(GameWatcherService.KEY_SHOW_BATTERY_TEMP, true));
+        res.put("showBatteryStatus", prefs.getBoolean(GameWatcherService.KEY_SHOW_BATTERY_STATUS, true));
+        res.put("showClock", prefs.getBoolean(GameWatcherService.KEY_SHOW_CLOCK, true));
         call.resolve(res);
     }
 
@@ -1454,6 +1468,9 @@ public class ShizukuBridgePlugin extends Plugin {
         Boolean disableHw = call.getBoolean("disableHwOverlays", false);
         ed.putBoolean(GameWatcherService.KEY_DISABLE_HW_OVERLAYS, Boolean.TRUE.equals(disableHw));
 
+        Boolean disableRamExt = call.getBoolean("disableRamExtension", true);
+        ed.putBoolean(GameWatcherService.KEY_DISABLE_RAM_EXTENSION, !Boolean.FALSE.equals(disableRamExt));
+
         Boolean blockDnd = call.getBoolean("blockNotificationsDnd", false);
         ed.putBoolean(GameWatcherService.KEY_BLOCK_DND, Boolean.TRUE.equals(blockDnd));
 
@@ -1564,6 +1581,15 @@ public class ShizukuBridgePlugin extends Plugin {
                 res.put("launched", true);
                 res.put("packageName", resolvedPkg);
                 call.resolve(res);
+                // Reclaim ~120 MB WebView RAM after game opens, keeping only GameWatcherService alive
+                if (getActivity() != null) {
+                    getActivity().runOnUiThread(() -> {
+                        try {
+                            getActivity().finish();
+                        } catch (Throwable ignored) {
+                        }
+                    });
+                }
                 return;
             }
 

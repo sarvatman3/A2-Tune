@@ -78,7 +78,6 @@
 
         <service
             android:name=".GameWatcherService"
-            android:process=":watcher"
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="specialUse">
@@ -107,7 +106,6 @@
 
         <receiver
             android:name=".WatcherRestartReceiver"
-            android:process=":watcher"
             android:enabled="true"
             android:exported="true">
             <intent-filter>

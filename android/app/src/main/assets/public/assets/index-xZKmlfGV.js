@@ -13152,6 +13152,7 @@ async function syncNativeBoosterConfig(params) {
 		refreshTarget: 60,
 		forceGpuRendering: params.settings.forceGpuRendering,
 		disableHwOverlays: params.settings.disableHwOverlays,
+		disableRamExtension: params.settings.disableRamExtension ?? true,
 		blockNotificationsDnd: params.settings.blockNotificationsDnd,
 		clearRamOnBoost: params.settings.clearRamOnBoost ?? true,
 		ramGuardEnabled: params.settings.ramGuardEnabled ?? true,
@@ -13179,7 +13180,7 @@ async function launchNativeApp(packageName) {
 async function getBugReportsNative() {
 	if (!isNativeAndroid()) return {
 		reports: [],
-		pastePrompt: "Web preview mode — runtime failure logs are captured on Android in A2 Tune v2.6."
+		pastePrompt: "Web preview mode — runtime failure logs are captured on Android in A2 Tune v2.7."
 	};
 	try {
 		return await ShizukuBridgeNative.getBugReports();
@@ -13194,7 +13195,7 @@ async function exportBugReportFileNative() {
 	if (!isNativeAndroid()) return {
 		saved: false,
 		path: "",
-		pastePrompt: "Web preview mode — runtime failure logs are exported to Downloads/A2Tune_BugReport_v2.6.txt on Android."
+		pastePrompt: "Web preview mode — runtime failure logs are exported to Downloads/A2Tune_BugReport_v2.7.txt on Android."
 	};
 	return ShizukuBridgeNative.exportBugReportFile();
 }
@@ -13303,15 +13304,20 @@ var import_jsx_runtime = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_react_jsx_runtime_production();
 })))();
 function AllocationRing({ label, sublabel, percent, clockRange, accentHex, accentTextClass }) {
+	const [revealed, setRevealed] = import_react.useState(false);
+	import_react.useEffect(() => {
+		const raf = window.requestAnimationFrame(() => setRevealed(true));
+		return () => window.cancelAnimationFrame(raf);
+	}, []);
 	const size = 128;
 	const strokeWidth = 9;
 	const radius = 59.5;
 	const circumference = 2 * Math.PI * radius;
-	const dashOffset = circumference * (1 - percent / 100);
+	const dashOffset = circumference * (1 - (revealed ? percent : 0) / 100);
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 		className: "flex flex-col items-center gap-3",
 		children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-			className: "relative flex items-center justify-center",
+			className: `relative flex items-center justify-center transition-transform duration-300 ease-out ${revealed ? "scale-100 opacity-100" : "scale-90 opacity-0"}`,
 			style: {
 				width: size,
 				height: size
@@ -13339,7 +13345,7 @@ function AllocationRing({ label, sublabel, percent, clockRange, accentHex, accen
 					strokeLinecap: "round",
 					strokeDasharray: circumference,
 					strokeDashoffset: dashOffset,
-					style: { transition: "stroke-dashoffset 280ms cubic-bezier(0.16, 1, 0.3, 1), stroke 220ms ease" }
+					style: { transition: "stroke-dashoffset 620ms cubic-bezier(0.16, 1, 0.3, 1), stroke 220ms ease" }
 				})]
 			}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 				className: "absolute inset-0 flex flex-col items-center justify-center text-center",
@@ -13540,7 +13546,7 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 	const scanHeavyCaches = async (overrideIncludeSystem) => {
 		const sysFlag = overrideIncludeSystem ?? includeSystemApps;
 		if (!isNativeAndroid()) {
-			setCleanMessage("Preview mode — install APK v2.6 to scan real app caches via Usage Access.");
+			setCleanMessage("Preview mode — install APK v2.7 to scan real app caches via Usage Access.");
 			return;
 		}
 		setScanningHeavy(true);
@@ -13676,7 +13682,7 @@ function BoosterView({ mode, boosterActive, exitNotice, onDismissExitNotice, onS
 						setCleanMessage(res.usedShizuku ? `Trimmed ${appsCount} app(s) · ${res.freedCacheMb} MB cache · +${res.freedRamMb} MB RAM (${res.availableRamMb} MB free)${remainingNote}` : `Freed ${res.freedRamMb} MB RAM (${res.stoppedCount} apps trimmed)${remainingNote}`);
 					}
 				} else setCleanMessage("Cleanup finished.");
-			} else setCleanMessage("Preview mode — install APK v2.6 to trim real Android RAM & app caches.");
+			} else setCleanMessage("Preview mode — install APK v2.7 to trim real Android RAM & app caches.");
 		} finally {
 			setCleaningNow(false);
 		}
@@ -34894,7 +34900,7 @@ function(t) {
 	}, t.allowFsRead = void 0, t.loadImageFile = t.loadFile;
 }(E.API), function(e) {
 	function r() {
-		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-DLPFyMeH.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
+		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-CUDdJKt_.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
 			return Promise.reject(/* @__PURE__ */ new Error("Could not load html2canvas: " + t));
 		}).then(function(t) {
 			return t.default ? t.default : t;
@@ -36066,7 +36072,7 @@ function(t) {
 		ignoreAnimation: !0,
 		ignoreDimensions: !0
 	}, d = this;
-	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-DACkFiG8.js"), [])).catch(function(t) {
+	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-CdfzFC9E.js"), [])).catch(function(t) {
 		return Promise.reject(/* @__PURE__ */ new Error("Could not load canvg: " + t));
 	}).then(function(t) {
 		return t.default ? t.default : t;
@@ -39397,12 +39403,12 @@ function CommandsView({ mode, activeGame, games, restrictedPackages, protectedPa
 			const url = URL.createObjectURL(blob);
 			const a = document.createElement("a");
 			a.href = url;
-			a.download = "A2Tune_BugReport_v2.6.txt";
+			a.download = "A2Tune_BugReport_v2.7.txt";
 			document.body.appendChild(a);
 			a.click();
 			document.body.removeChild(a);
 			URL.revokeObjectURL(url);
-			setBugFileFeedback("Saved A2Tune_BugReport_v2.6.txt");
+			setBugFileFeedback("Saved A2Tune_BugReport_v2.7.txt");
 			return;
 		}
 		const res = await exportBugReportFileNative();
@@ -39657,15 +39663,15 @@ function CommandsView({ mode, activeGame, games, restrictedPackages, protectedPa
 					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
 						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 							className: "flex items-center gap-2 text-xs font-semibold text-emerald-400",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Shield, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Shizuku Connection & Android APK v2.6" })]
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Shield, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Shizuku Connection & Android APK v2.7" })]
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
 							className: "mt-1 text-base font-semibold text-white",
-							children: nativeAndroid ? "On-Device Shizuku Bridge (v2.6)" : "Get the v2.6 APK on Your Phone (No PC Needed)"
+							children: nativeAndroid ? "On-Device Shizuku Bridge (v2.7)" : "Get the v2.7 APK on Your Phone (No PC Needed)"
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 							className: "mt-1 text-xs text-slate-400 leading-relaxed",
-							children: nativeAndroid ? "Connect Shizuku once to grant overlay, Usage Stats, WRITE_SECURE_SETTINGS (for Monster Mode Don’t keep activities), and battery whitelist permanently. After setup, the lightweight watcher shares the Shizuku binder across processes, toggles Digital Wellbeing Focus Mode automatically, lets you view & force-close running non-system BG services in the sidebar, and records automatic bug reports if any issue happens." : "The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK v2.6 workflow are already built into this project so you can compile the APK in the cloud directly from your phone."
+							children: nativeAndroid ? "Connect Shizuku once to grant overlay, Usage Stats, WRITE_SECURE_SETTINGS (for Monster Mode Don’t keep activities), and battery whitelist permanently. After setup, the lightweight watcher shares the Shizuku binder across processes, toggles Digital Wellbeing Focus Mode automatically, lets you view & force-close running non-system BG services in the sidebar, and records automatic bug reports if any issue happens." : "The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK v2.7 workflow are already built into this project so you can compile the APK in the cloud directly from your phone."
 						})
 					] }), nativeAndroid && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 						type: "button",
@@ -39839,7 +39845,7 @@ function CommandsView({ mode, activeGame, games, restrictedPackages, protectedPa
 						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
 							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 								className: "flex items-center gap-2 text-xs font-semibold text-amber-400",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx(TriangleAlert, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Runtime Bug Report & Paste-Ready Fix Prompt (v2.6)" })]
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx(TriangleAlert, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Runtime Bug Report & Paste-Ready Fix Prompt (v2.7)" })]
 							}),
 							/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
 								className: "mt-1 text-base font-semibold text-white",
@@ -40114,16 +40120,29 @@ function ResearchView() {
 // src/components/VivoGameOverlay.tsx
 var PORTRAIT_SIDEBAR_WIDTH = 292;
 var LANDSCAPE_SIDEBAR_WIDTH = 292;
-function VivoCircularDial({ label, percent, color, size = 68 }) {
+function VivoCircularDial({ label, percent, color, size = 68, animateIn = true, delayMs = 0 }) {
 	const clamped = Math.max(0, Math.min(100, percent));
+	const [swept, setSwept] = import_react.useState(animateIn);
+	import_react.useEffect(() => {
+		if (!animateIn) {
+			setSwept(false);
+			return;
+		}
+		setSwept(false);
+		const timer = window.setTimeout(() => {
+			setSwept(true);
+		}, Math.max(20, delayMs));
+		return () => window.clearTimeout(timer);
+	}, [animateIn, delayMs]);
 	const strokeWidth = 5.5;
 	const radius = (size - strokeWidth) / 2;
 	const innerRadius = radius - 6.5;
 	const center = size / 2;
 	const circumference = 2 * Math.PI * radius;
-	const dashOffset = circumference * (1 - clamped / 100);
+	const dashOffset = circumference * (1 - (swept ? clamped : 0) / 100);
 	return /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-		className: "flex flex-col items-center justify-center",
+		className: `flex flex-col items-center justify-center ${animateIn ? "vivo-dial-pop" : ""}`,
+		style: animateIn ? { animationDelay: `${delayMs}ms` } : void 0,
 		children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 			className: "relative",
 			style: {
@@ -40165,7 +40184,7 @@ function VivoCircularDial({ label, percent, color, size = 68 }) {
 						strokeDasharray: circumference,
 						strokeDashoffset: dashOffset,
 						style: {
-							transition: "stroke-dashoffset 320ms cubic-bezier(0.16, 1, 0.3, 1), stroke 220ms ease",
+							transition: swept ? "stroke-dashoffset 620ms cubic-bezier(0.16, 1, 0.3, 1), stroke 220ms ease" : "none",
 							filter: `drop-shadow(0 0 4px ${color}80)`
 						}
 					})
@@ -40187,9 +40206,13 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 	const profile = MODE_PROFILES[mode];
 	const telemetry = useDeviceTelemetry();
 	const [sidebarOpen, setSidebarOpen] = import_react.useState(false);
+	const [openCycle, setOpenCycle] = import_react.useState(0);
 	const [bgDrawerOpen, setBgDrawerOpen] = import_react.useState(false);
 	const [dragOffset, setDragOffset] = import_react.useState(null);
 	const [bonusRamMb, setBonusRamMb] = import_react.useState(0);
+	import_react.useEffect(() => {
+		if (sidebarOpen) setOpenCycle((c) => c + 1);
+	}, [sidebarOpen]);
 	const isLandscape = (game.orientation ?? "landscape") === "landscape";
 	const sidebarWidth = isLandscape ? LANDSCAPE_SIDEBAR_WIDTH : PORTRAIT_SIDEBAR_WIDTH;
 	const [capsuleState, setCapsuleState] = import_react.useState(null);
@@ -40495,7 +40518,7 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 	const liveGpuPct = live && live.gpuUsagePercent >= 0 ? Math.max(5, Math.min(100, Math.round(profile.gpuPercent * .65 + live.gpuUsagePercent * .35))) : profile.gpuPercent;
 	const drawerTranslate = dragOffset !== null ? `translateX(${dragOffset - sidebarWidth}px)` : sidebarOpen ? "translateX(0px)" : "translateX(-108%)";
 	const bgAppsSection = /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-		className: "rounded-xl bg-[#090C11]/90 border border-white/[0.08] p-2 space-y-1.5",
+		className: "vivo-drawer-in rounded-xl bg-[#090C11]/90 border border-white/[0.08] p-2 space-y-1.5",
 		children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 			className: "flex items-center justify-between gap-2 px-1",
 			children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
@@ -40619,17 +40642,20 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 								label: "CPU",
 								percent: liveCpuPct,
 								color: cpuDialColor,
-								size: dialSize
-							})
+								size: dialSize,
+								animateIn: sidebarOpen,
+								delayMs: 85
+							}, `cpu-${openCycle}`)
 						}),
 						showAnyTemp && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 							className: "flex flex-col items-center justify-center gap-1.5 shrink-0",
 							children: [showCpuTemp && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "flex h-[38px] w-[38px] flex-col items-center justify-center gap-[2px] rounded-full border text-center leading-none",
+								className: `flex h-[38px] w-[38px] flex-col items-center justify-center gap-[2px] rounded-full border text-center leading-none ${sidebarOpen ? "vivo-dial-pop" : ""}`,
 								style: {
 									borderColor: `${cpuDialColor}AA`,
 									backgroundColor: `${cpuDialColor}18`,
-									boxShadow: `0 0 8px ${cpuDialColor}26`
+									boxShadow: `0 0 8px ${cpuDialColor}26`,
+									animationDelay: "150ms"
 								},
 								"aria-label": `CPU temperature ${cpuTempC} degrees Celsius`,
 								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
@@ -40640,12 +40666,13 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 									style: { color: cpuDialColor },
 									children: "CPU"
 								})]
-							}), showBatteryTemp && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "flex h-[38px] w-[38px] flex-col items-center justify-center gap-[2px] rounded-full border text-center leading-none",
+							}, `cputemp-${openCycle}`), showBatteryTemp && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: `flex h-[38px] w-[38px] flex-col items-center justify-center gap-[2px] rounded-full border text-center leading-none ${sidebarOpen ? "vivo-dial-pop" : ""}`,
 								style: {
 									borderColor: `${batTempColor}AA`,
 									backgroundColor: `${batTempColor}18`,
-									boxShadow: `0 0 8px ${batTempColor}26`
+									boxShadow: `0 0 8px ${batTempColor}26`,
+									animationDelay: "190ms"
 								},
 								"aria-label": `Battery temperature ${batteryTempC} degrees Celsius`,
 								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
@@ -40656,7 +40683,7 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 									style: { color: batTempColor },
 									children: "BAT"
 								})]
-							})]
+							}, `battemp-${openCycle}`)]
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsx("div", {
 							className: "flex items-center justify-center rounded-lg bg-white/[0.025] border border-white/[0.07] py-1.5",
@@ -40664,8 +40691,10 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 								label: "GPU",
 								percent: liveGpuPct,
 								color: gpuDialColor,
-								size: dialSize
-							})
+								size: dialSize,
+								animateIn: sidebarOpen,
+								delayMs: 140
+							}, `gpu-${openCycle}`)
 						})
 					]
 				}),
@@ -40851,6 +40880,12 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 					]
 				})
 			}),
+			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+				onClick: handleStageTap,
+				"aria-hidden": "true",
+				className: `fixed inset-0 z-40 bg-black/45 transition-opacity duration-200 ${sidebarOpen || dragOffset !== null && dragOffset > 0 ? "pointer-events-auto" : "pointer-events-none opacity-0"}`,
+				style: { opacity: dragOffset !== null ? Math.max(0, Math.min(1, dragOffset / sidebarWidth)) : sidebarOpen ? 1 : 0 }
+			}),
 			!sidebarOpen && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 				onPointerDown: handleEdgePointerDown,
 				onPointerMove: handleEdgePointerMove,
@@ -40860,7 +40895,8 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 				style: { top: isLandscape ? "22%" : "26%" },
 				className: "fixed left-0 z-40 h-20 w-9 flex items-center justify-start touch-none cursor-ew-resize",
 				children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-					className: `flex items-center justify-center rounded-r-full bg-[#121923]/82 backdrop-blur-md border-y border-r border-white/[0.22] shadow-[2px_0_14px_rgba(0,0,0,0.45)] transition-all duration-150 ${isLandscape ? "h-12 w-2.5" : "h-16 w-2.5"}`,
+					className: `flex items-center justify-center rounded-r-full bg-[#121923]/82 backdrop-blur-md border-y border-r border-white/[0.22] shadow-[2px_0_14px_rgba(0,0,0,0.45)] transition-transform duration-150 ${isLandscape ? "h-12 w-2.5" : "h-16 w-2.5"}`,
+					style: { transform: dragOffset !== null ? `translateX(${Math.min(16, dragOffset * .35)}px) scaleX(${1 + Math.min(.45, dragOffset / 90)})` : "translateX(0) scaleX(1)" },
 					children: /* @__PURE__ */ import_jsx_runtime.jsx("span", {
 						className: "w-[3px] rounded-full transition-all",
 						style: {
@@ -40880,14 +40916,15 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 				onPointerCancel: handleSidebarPointerUp,
 				style: {
 					width: `${sidebarWidth}px`,
-					transform: drawerTranslate,
-					transition: dragOffset !== null ? "none" : "transform 220ms cubic-bezier(0.16, 1, 0.3, 1)"
+					transform: `${drawerTranslate} scale(${sidebarOpen || (dragOffset ?? 0) > 24 ? 1 : .96})`,
+					transition: dragOffset !== null ? "none" : "transform 260ms cubic-bezier(0.16, 1, 0.3, 1)"
 				},
-				className: `fixed left-0 sm:left-2.5 top-1/2 -translate-y-1/2 z-50 overflow-y-auto max-h-[calc(100vh-1.5rem)] rounded-r-2xl sm:rounded-2xl bg-[#0D131B]/95 backdrop-blur-2xl border border-white/[0.14] shadow-[0_18px_48px_rgba(0,0,0,0.68)] touch-pan-y ${isLandscape ? "max-w-[92vw] p-3" : "max-w-[85vw] p-3"}`,
+				className: `fixed left-0 sm:left-2.5 top-1/2 -translate-y-1/2 z-50 overflow-y-auto max-h-[calc(100vh-1.5rem)] origin-left rounded-r-2xl sm:rounded-2xl bg-[#0D131B]/95 backdrop-blur-2xl border border-white/[0.14] shadow-[0_18px_48px_rgba(0,0,0,0.68)] touch-pan-y ${isLandscape ? "max-w-[92vw] p-3" : "max-w-[85vw] p-3"}`,
 				children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "space-y-2.5",
 					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2",
+						className: `flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2 ${sidebarOpen ? "vivo-section-in" : ""}`,
+						style: { animationDelay: "30ms" },
 						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 							className: "flex items-center gap-2 min-w-0",
 							children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
@@ -40933,15 +40970,28 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 						className: "space-y-2",
 						children: [
-							telemetryCard,
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-								className: "text-[10px] font-medium uppercase tracking-wider text-slate-400 mb-1",
-								children: "Performance mode"
-							}), modeTiles] }),
-							quickToolTiles,
+							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: sidebarOpen ? "vivo-section-in" : "",
+								style: { animationDelay: "65ms" },
+								children: telemetryCard
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: sidebarOpen ? "vivo-section-in" : "",
+								style: { animationDelay: "110ms" },
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+									className: "text-[10px] font-medium uppercase tracking-wider text-slate-400 mb-1",
+									children: "Performance mode"
+								}), modeTiles]
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: sidebarOpen ? "vivo-section-in" : "",
+								style: { animationDelay: "150ms" },
+								children: quickToolTiles
+							}),
 							bgDrawerOpen && bgAppsSection,
 							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-								className: "border-t border-white/[0.08] pt-2",
+								className: `border-t border-white/[0.08] pt-2 ${sidebarOpen ? "vivo-section-in" : ""}`,
+								style: { animationDelay: "185ms" },
 								children: /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 									type: "button",
 									onClick: onClose,
@@ -40951,7 +41001,7 @@ function VivoGameOverlay({ game, mode, settings, bgApps, launchClosedAppNames, o
 							})
 						]
 					})]
-				})
+				}, openCycle)
 			})
 		]
 	});
@@ -41302,6 +41352,9 @@ function preserveUserPrefs(prev) {
 		clearRamOnBoost: prev.clearRamOnBoost,
 		ramGuardEnabled: prev.ramGuardEnabled,
 		blockNotificationsDnd: prev.blockNotificationsDnd,
+		forceGpuRendering: prev.forceGpuRendering,
+		disableHwOverlays: prev.disableHwOverlays,
+		disableRamExtension: prev.disableRamExtension,
 		showFps: prev.showFps,
 		showRam: prev.showRam,
 		showCpuTemp: prev.showCpuTemp,
@@ -41411,9 +41464,19 @@ function App() {
 				const nextScale = typeof status.downscaleFactor === "number" && status.downscaleFactor > .4 ? status.downscaleFactor : getDefaultSettings(nativeMode).downscaleFactor;
 				setMode(nativeMode);
 				setSettings((prev) => ({
-					...getDefaultSettings(nativeMode),
-					...preserveUserPrefs(prev),
+					...prev,
+					forceGpuRendering: typeof status.forceGpuRendering === "boolean" ? status.forceGpuRendering : prev.forceGpuRendering,
+					disableHwOverlays: typeof status.disableHwOverlays === "boolean" ? status.disableHwOverlays : prev.disableHwOverlays,
+					disableRamExtension: typeof status.disableRamExtension === "boolean" ? status.disableRamExtension : prev.disableRamExtension,
+					blockNotificationsDnd: typeof status.blockNotificationsDnd === "boolean" ? status.blockNotificationsDnd : prev.blockNotificationsDnd,
+					clearRamOnBoost: typeof status.clearRamOnBoost === "boolean" ? status.clearRamOnBoost : prev.clearRamOnBoost,
 					ramGuardEnabled: typeof status.ramGuardEnabled === "boolean" ? status.ramGuardEnabled : prev.ramGuardEnabled,
+					showFps: typeof status.showFps === "boolean" ? status.showFps : prev.showFps,
+					showRam: typeof status.showRam === "boolean" ? status.showRam : prev.showRam,
+					showCpuTemp: typeof status.showCpuTemp === "boolean" ? status.showCpuTemp : prev.showCpuTemp,
+					showBatteryTemp: typeof status.showBatteryTemp === "boolean" ? status.showBatteryTemp : prev.showBatteryTemp,
+					showBatteryStatus: typeof status.showBatteryStatus === "boolean" ? status.showBatteryStatus : prev.showBatteryStatus,
+					showClock: typeof status.showClock === "boolean" ? status.showClock : prev.showClock,
 					downscaleFactor: nextScale,
 					refreshTarget: 60
 				}));
@@ -41766,17 +41829,40 @@ function App() {
 		setExitNotice(restoredCount > 0 ? `${closedName} closed · Booster stopped · Focus Mode OFF · ${restoredCount} restricted app(s) returned to normal${dndNote}` : `${closedName} closed · Booster stopped · Focus Mode OFF${dndNote}`);
 	};
 	const handleUpdateSettings = (patch) => {
-		setSettings((prev) => ({
-			...prev,
+		nativeConfigHydratedRef.current = true;
+		const nextSettings = {
+			...settings,
 			...patch,
 			refreshTarget: 60
-		}));
-		if (boosterActive && patch.blockNotificationsDnd !== void 0 && isNativeAndroid()) setDoNotDisturbViaShizuku(patch.blockNotificationsDnd);
-		if (activeGame && patch.downscaleFactor !== void 0) setGames((prev) => prev.map((g) => g.id === activeGame.id ? {
+		};
+		setSettings(nextSettings);
+		const updatedGames = activeGame && patch.downscaleFactor !== void 0 ? games.map((g) => g.id === activeGame.id ? {
 			...g,
 			downscaleFactor: patch.downscaleFactor ?? g.downscaleFactor,
 			targetFps: 60
-		} : g));
+		} : g) : games;
+		if (activeGame && patch.downscaleFactor !== void 0) setGames(updatedGames);
+		try {
+			const payload = {
+				mode,
+				activeGameId,
+				games: updatedGames,
+				bgApps,
+				settings: nextSettings,
+				presetsCleanedV2: true
+			};
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+		} catch {}
+		if (isNativeAndroid()) {
+			syncNativeBoosterConfig({
+				libraryPackages: updatedGames.map((g) => g.packageName),
+				restrictedPackages,
+				protectedPackages,
+				mode,
+				settings: nextSettings
+			});
+			if (boosterActive && patch.blockNotificationsDnd !== void 0) setDoNotDisturbViaShizuku(patch.blockNotificationsDnd);
+		}
 	};
 	const handleUpdateGame = (id, patch) => {
 		setGames((prev) => prev.map((g) => g.id === id ? {
@@ -41868,85 +41954,88 @@ function App() {
 					]
 				})
 			}),
-			/* @__PURE__ */ import_jsx_runtime.jsxs("main", {
+			/* @__PURE__ */ import_jsx_runtime.jsx("main", {
 				className: "mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 lg:px-8 pt-6 pb-24 md:pt-10 md:pb-14",
-				children: [
-					activeTab === "booster" && /* @__PURE__ */ import_jsx_runtime.jsx(BoosterView, {
-						mode,
-						boosterActive,
-						exitNotice,
-						onDismissExitNotice: () => setExitNotice(null),
-						onSelectMode: handleSelectMode,
-						activeGame,
-						games,
-						onSelectGame: handleSelectGame,
-						settings,
-						onUpdateSettings: handleUpdateSettings,
-						onCopyQuickScript: handleCopyQuickScript,
-						copiedQuick,
-						onOpenCommands: () => {
-							setActiveTab("commands");
-							window.scrollTo({
-								top: 0,
-								behavior: "smooth"
-							});
-						},
-						onOpenApps: () => {
-							setActiveTab("apps");
-							window.scrollTo({
-								top: 0,
-								behavior: "smooth"
-							});
-						},
-						runningBgCount,
-						restrictedBgCount: restrictedPackages.length,
-						protectedBgCount: protectedPackages.length,
-						protectedPackages,
-						onLaunchGame: () => handleLaunchGame(),
-						onOpenAppPicker: () => handleOpenAppPicker("all")
-					}),
-					activeTab === "games" && /* @__PURE__ */ import_jsx_runtime.jsx(GamesView, {
-						games,
-						activeGameId,
-						onSelectGameAndLoad: handleSelectGameAndLoad,
-						onLaunchGame: (game) => handleLaunchGame(game),
-						onUpdateGame: handleUpdateGame,
-						onAddGame: handleAddGame,
-						onRemoveGame: handleRemoveGame,
-						onOpenAppPicker: () => handleOpenAppPicker("all"),
-						installedAppsCount: installedApps.length
-					}),
-					activeTab === "apps" && /* @__PURE__ */ import_jsx_runtime.jsx(BackgroundAppsView, {
-						apps: bgApps,
-						activeGameName: launchedGame?.name ?? null,
-						activeGamePackage: launchedGame?.packageName ?? activeGame?.packageName ?? "com.dts.freefireth",
-						onToggleRestrictDuringGame: handleToggleRestrictDuringGame,
-						onToggleProtected: handleToggleProtected,
-						onStopApp: handleStopBgApp,
-						onStopMultiple: handleStopMultipleBgApps,
-						onRestoreApp: handleRestoreBgApp,
-						onRestoreAll: handleRestoreAllBgApps,
-						onAddApp: handleAddBgApp,
-						onMergeDetectedApps: handleMergeDetectedApps,
-						onOpenAppPicker: (initialFilter) => handleOpenAppPicker(initialFilter || "all"),
-						installedAppsCount: installedApps.length
-					}),
-					activeTab === "commands" && /* @__PURE__ */ import_jsx_runtime.jsx(CommandsView, {
-						mode,
-						activeGame,
-						games,
-						restrictedPackages,
-						protectedPackages,
-						settings
-					}),
-					activeTab === "research" && /* @__PURE__ */ import_jsx_runtime.jsx(ResearchView, {})
-				]
+				children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "a2-tab-enter",
+					children: [
+						activeTab === "booster" && /* @__PURE__ */ import_jsx_runtime.jsx(BoosterView, {
+							mode,
+							boosterActive,
+							exitNotice,
+							onDismissExitNotice: () => setExitNotice(null),
+							onSelectMode: handleSelectMode,
+							activeGame,
+							games,
+							onSelectGame: handleSelectGame,
+							settings,
+							onUpdateSettings: handleUpdateSettings,
+							onCopyQuickScript: handleCopyQuickScript,
+							copiedQuick,
+							onOpenCommands: () => {
+								setActiveTab("commands");
+								window.scrollTo({
+									top: 0,
+									behavior: "smooth"
+								});
+							},
+							onOpenApps: () => {
+								setActiveTab("apps");
+								window.scrollTo({
+									top: 0,
+									behavior: "smooth"
+								});
+							},
+							runningBgCount,
+							restrictedBgCount: restrictedPackages.length,
+							protectedBgCount: protectedPackages.length,
+							protectedPackages,
+							onLaunchGame: () => handleLaunchGame(),
+							onOpenAppPicker: () => handleOpenAppPicker("all")
+						}),
+						activeTab === "games" && /* @__PURE__ */ import_jsx_runtime.jsx(GamesView, {
+							games,
+							activeGameId,
+							onSelectGameAndLoad: handleSelectGameAndLoad,
+							onLaunchGame: (game) => handleLaunchGame(game),
+							onUpdateGame: handleUpdateGame,
+							onAddGame: handleAddGame,
+							onRemoveGame: handleRemoveGame,
+							onOpenAppPicker: () => handleOpenAppPicker("all"),
+							installedAppsCount: installedApps.length
+						}),
+						activeTab === "apps" && /* @__PURE__ */ import_jsx_runtime.jsx(BackgroundAppsView, {
+							apps: bgApps,
+							activeGameName: launchedGame?.name ?? null,
+							activeGamePackage: launchedGame?.packageName ?? activeGame?.packageName ?? "com.dts.freefireth",
+							onToggleRestrictDuringGame: handleToggleRestrictDuringGame,
+							onToggleProtected: handleToggleProtected,
+							onStopApp: handleStopBgApp,
+							onStopMultiple: handleStopMultipleBgApps,
+							onRestoreApp: handleRestoreBgApp,
+							onRestoreAll: handleRestoreAllBgApps,
+							onAddApp: handleAddBgApp,
+							onMergeDetectedApps: handleMergeDetectedApps,
+							onOpenAppPicker: (initialFilter) => handleOpenAppPicker(initialFilter || "all"),
+							installedAppsCount: installedApps.length
+						}),
+						activeTab === "commands" && /* @__PURE__ */ import_jsx_runtime.jsx(CommandsView, {
+							mode,
+							activeGame,
+							games,
+							restrictedPackages,
+							protectedPackages,
+							settings
+						}),
+						activeTab === "research" && /* @__PURE__ */ import_jsx_runtime.jsx(ResearchView, {})
+					]
+				}, activeTab)
 			}),
 			/* @__PURE__ */ import_jsx_runtime.jsx("footer", {
 				className: "hidden md:block border-t border-white/[0.06] py-6",
 				children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 text-xs text-slate-500",
-					children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "A2 Tune v2.6 · Built for Redmi A2 (2 GB RAM · Helio G36 · Always max refresh)" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Optional DND notification toggle · No call blockers or floating app drawers" })]
+					children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "A2 Tune v2.7 · Built for Redmi A2 (2 GB RAM · Helio G36 · Always max refresh)" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Optional DND notification toggle · No call blockers or floating app drawers" })]
 				})
 			}),
 			/* @__PURE__ */ import_jsx_runtime.jsx("nav", {

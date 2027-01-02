@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 interface AllocationRingProps {
   label: string;
   sublabel: string;
@@ -15,15 +17,28 @@ export function AllocationRing({
   accentHex,
   accentTextClass,
 }: AllocationRingProps) {
+  const [revealed, setRevealed] = useState(false);
+
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => setRevealed(true));
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
+
   const size = 128;
   const strokeWidth = 9;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - percent / 100);
+  const displayPercent = revealed ? percent : 0;
+  const dashOffset = circumference * (1 - displayPercent / 100);
 
   return (
     <div className="flex flex-col items-center gap-3">
-      <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
+      <div
+        className={`relative flex items-center justify-center transition-transform duration-300 ease-out ${
+          revealed ? 'scale-100 opacity-100' : 'scale-90 opacity-0'
+        }`}
+        style={{ width: size, height: size }}
+      >
         <svg
           width={size}
           height={size}
@@ -50,7 +65,7 @@ export function AllocationRing({
             strokeDasharray={circumference}
             strokeDashoffset={dashOffset}
             style={{
-              transition: 'stroke-dashoffset 280ms cubic-bezier(0.16, 1, 0.3, 1), stroke 220ms ease',
+              transition: 'stroke-dashoffset 620ms cubic-bezier(0.16, 1, 0.3, 1), stroke 220ms ease',
             }}
           />
         </svg>

@@ -164,3 +164,67 @@ input[type="range"].tune-slider::-moz-range-thumb {
   animation: vivo-stage-swap 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes vivo-section-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes vivo-dial-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes vivo-drawer-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scaleY(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+}
+
+@keyframes a2-tab-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.vivo-section-in {
+  animation: vivo-section-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vivo-dial-pop {
+  animation: vivo-dial-pop 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vivo-drawer-in {
+  transform-origin: top center;
+  animation: vivo-drawer-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.a2-tab-enter {
+  animation: a2-tab-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}

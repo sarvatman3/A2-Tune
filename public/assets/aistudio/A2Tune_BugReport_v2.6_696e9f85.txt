@@ -1,0 +1,22 @@
+Fix these A2 Tune v2.6 runtime issues captured on my device:
+Device: Xiaomi 23028RN4DH | Android 13 (SDK 33)
+State: Mode=monster | FreeRAM=743 MB | Shizuku=granted | always_finish_activities=0 | Game=none
+
+1. [DONT_KEEP_ACTIVITIES_FAILED @ 2027-01-02 16:46:40] Monster Mode could not turn ON Don't keep activities (always_finish_activities=0)
+   Detail: writeSecure=false, hasShizuku=true, shOut=ERROR: Shizuku service not bound or permission missing.
+   Snapshot: Shizuku=true, FreeRAM=749MB, DontKeep=0, Mode=monster
+2. [DONT_KEEP_ACTIVITIES_FAILED @ 2027-01-02 16:30:45] Monster Mode could not turn ON Don't keep activities (always_finish_activities=0)
+   Detail: writeSecure=false, hasShizuku=true, shOut=ERROR: Shizuku service not bound or permission missing.
+   Snapshot: Shizuku=true, FreeRAM=748MB, DontKeep=0, Mode=monster
+3. [HALFWAY_STOP_WATCHER_DIED @ 2027-01-02 16:30:13] Watcher process restarted while com.garena.game.ffi had been active
+   Detail: On restart topPkg=com.a2tune.booster, gameAlive=true, shizuku=true, age=45s, exit=LOW_MEMORY(pss=41MB,rss=66MB)
+   Snapshot: Shizuku=true, FreeRAM=744MB, DontKeep=0, Mode=monster
+4. [HALFWAY_STOP_LMK_RECOVERED @ 2027-01-02 16:29:22] Watcher restarted by Android Go LMK mid-game and re-attached
+   Detail: Re-attached to com.garena.game.ffi (topPkg=com.garena.game.ffi, shizuku=true, age=19s, exit=LOW_MEMORY(pss=57MB,rss=66MB))
+   Snapshot: Shizuku=true, FreeRAM=611MB, DontKeep=0, Mode=balanced
+5. [DONT_KEEP_ACTIVITIES_FAILED @ 2027-01-02 16:28:46] Monster Mode could not turn ON Don't keep activities (always_finish_activities=0)
+   Detail: writeSecure=false, hasShizuku=true, shOut=ERROR: Shizuku service not bound or permission missing.
+   Snapshot: Shizuku=true, FreeRAM=709MB, DontKeep=0, Mode=monster
+6. [HALFWAY_STOP_WATCHER_DIED @ 2027-01-02 16:26:34] Watcher process restarted while com.garena.game.ffi had been active
+   Detail: On restart topPkg=com.android.settings, gameAlive=true, shizuku=true, age=88s, exit=LOW_MEMORY(pss=0MB,rss=0MB)
+   Snapshot: Shizuku=true, FreeRAM=762MB, DontKeep=0, Mode=monster

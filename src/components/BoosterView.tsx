@@ -122,7 +122,7 @@ export function BoosterView({
   const scanHeavyCaches = async (overrideIncludeSystem?: boolean) => {
     const sysFlag = overrideIncludeSystem ?? includeSystemApps;
     if (!isNativeAndroid()) {
-      setCleanMessage('Preview mode — install APK v2.6 to scan real app caches via Usage Access.');
+      setCleanMessage('Preview mode — install APK v2.7 to scan real app caches via Usage Access.');
       return;
     }
     setScanningHeavy(true);
@@ -304,7 +304,7 @@ export function BoosterView({
           setCleanMessage('Cleanup finished.');
         }
       } else {
-        setCleanMessage('Preview mode — install APK v2.6 to trim real Android RAM & app caches.');
+        setCleanMessage('Preview mode — install APK v2.7 to trim real Android RAM & app caches.');
       }
     } finally {
       setCleaningNow(false);

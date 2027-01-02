@@ -6,6 +6,10 @@ import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.os.IBinder;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -16,6 +20,8 @@ public final class ShizukuHolder {
     private static volatile IShellService shellService = null;
     private static volatile boolean binding = false;
     private static volatile CountDownLatch bindLatch = null;
+    private static volatile Method newProcessMethod = null;
+    private static volatile boolean newProcessLookedUp = false;
 
     private ShizukuHolder() {
     }
@@ -94,22 +100,76 @@ public final class ShizukuHolder {
     private static Shizuku.UserServiceArgs buildArgs(Context context) {
         return new Shizuku.UserServiceArgs(
                 new ComponentName(context.getPackageName(), ShellUserService.class.getName()))
-                .daemon(true)
+                .daemon(false)
                 .processNameSuffix("shell")
                 .debuggable(false)
-                .version(2);
+                .version(3);
     }
 
     public static void prewarmAsync(Context context) {
+        // With direct Shizuku.newProcess() available, we don't eagerly spawn an extra ~25 MB :shell process
+        // on 2 GB RAM devices; we only verify binder availability.
         final Context appCtx = context.getApplicationContext();
-        Thread t = new Thread(() -> {
-            if (!hasPermission(appCtx)) {
-                return;
-            }
-            ensureBound(appCtx);
-        }, "shizuku-prewarm");
+        Thread t = new Thread(() -> ensureBinderInSecondaryProcess(appCtx), "shizuku-prewarm");
         t.setDaemon(true);
         t.start();
+    }
+
+    /**
+     * Runs a shell command directly via Shizuku.newProcess() inside shizuku_server.
+     * Avoids spawning a separate UserService (~25 MB PSS) and works instantaneously after LMK recovery.
+     * Returns null if newProcess is unavailable on this Shizuku version.
+     */
+    private static String execViaNewProcess(String command) {
+        try {
+            if (!newProcessLookedUp) {
+                synchronized (ShizukuHolder.class) {
+                    if (!newProcessLookedUp) {
+                        newProcessLookedUp = true;
+                        try {
+                            Method m = Shizuku.class.getDeclaredMethod(
+                                    "newProcess", String[].class, String[].class, String.class);
+                            m.setAccessible(true);
+                            newProcessMethod = m;
+                        } catch (Throwable ignored) {
+                            newProcessMethod = null;
+                        }
+                    }
+                }
+            }
+            Method m = newProcessMethod;
+            if (m == null) {
+                return null;
+            }
+            Object procObj = m.invoke(null, new String[]{"sh", "-c", command}, null, null);
+            if (!(procObj instanceof Process)) {
+                return null;
+            }
+            Process process = (Process) procObj;
+            StringBuilder output = new StringBuilder();
+            try {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        output.append(line).append('\n');
+                    }
+                }
+                boolean finished = process.waitFor(12, TimeUnit.SECONDS);
+                if (!finished) {
+                    process.destroyForcibly();
+                    output.append("\n[timeout after 12s]");
+                }
+                return output.toString().trim();
+            } finally {
+                try {
+                    process.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     public static synchronized IShellService ensureBound(Context context) {
@@ -142,12 +202,11 @@ public final class ShizukuHolder {
         CountDownLatch latch = bindLatch;
         if (latch != null) {
             try {
-                latch.await(1500, TimeUnit.MILLISECONDS);
+                latch.await(4500, TimeUnit.MILLISECONDS);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
         }
-        // Prevent permanent sticky binding=true deadlock if service failed to respond in time
         if (shellService == null) {
             binding = false;
             bindLatch = null;
@@ -156,6 +215,30 @@ public final class ShizukuHolder {
     }
 
     public static String exec(Context context, String command) {
+        if (command == null || command.trim().isEmpty()) {
+            return "";
+        }
+        if (!hasPermission(context)) {
+            return "ERROR: Shizuku permission missing or Shizuku stopped.";
+        }
+        // 1. Fast path: already-bound UserService
+        IShellService existing = shellService;
+        if (existing != null) {
+            try {
+                if (existing.asBinder().pingBinder()) {
+                    String out = existing.runCommand(command);
+                    return out != null ? out : "";
+                }
+            } catch (Throwable ignored) {
+                shellService = null;
+            }
+        }
+        // 2. Zero-extra-process direct Shizuku.newProcess() (instant, saves ~25 MB PSS on 2 GB RAM Go Edition)
+        String directOut = execViaNewProcess(command);
+        if (directOut != null) {
+            return directOut;
+        }
+        // 3. Fallback: bind UserService with 4.5s timeout
         IShellService service = ensureBound(context);
         if (service == null) {
             return "ERROR: Shizuku service not bound or permission missing.";
@@ -164,7 +247,6 @@ public final class ShizukuHolder {
             String out = service.runCommand(command);
             return out != null ? out : "";
         } catch (Throwable t) {
-            // Rebind once if binder died mid-session
             shellService = null;
             binding = false;
             bindLatch = null;

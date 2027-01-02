@@ -1,5 +1,8 @@
 package com.a2tune.booster;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.ActivityManager;
 import android.app.AlarmManager;
 import android.app.AppOpsManager;
@@ -48,6 +51,9 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -86,6 +92,7 @@ public class GameWatcherService extends Service {
     public static final String KEY_REFRESH_TARGET = "refresh_target";
     public static final String KEY_FORCE_GPU = "force_gpu";
     public static final String KEY_DISABLE_HW_OVERLAYS = "disable_hw_overlays";
+    public static final String KEY_DISABLE_RAM_EXTENSION = "disable_ram_extension";
     public static final String KEY_BLOCK_DND = "block_notifications_dnd";
     public static final String KEY_CLEAR_RAM_ON_BOOST = "clear_ram_on_boost";
     public static final String KEY_RAM_GUARD = "ram_guard_enabled";
@@ -154,6 +161,8 @@ public class GameWatcherService extends Service {
     private CircularDialView gpuDialView;
 
     private boolean sidebarVisible = false;
+    private boolean sidebarClosing = false;
+    private View sidebarScrollView;
     private boolean choreographerActive = false;
     private boolean dndActivatedByBooster = false;
     private volatile boolean selfWhitelisted = false;
@@ -250,6 +259,7 @@ public class GameWatcherService extends Service {
                 long ageSec = sessionAgeMs < Long.MAX_VALUE ? (sessionAgeMs / 1000L) : -1L;
 
                 if (reattachPkg != null) {
+                    MainActivity.releaseWebViewIfBackground();
                     currentActiveGamePkg = reattachPkg;
                     lastBoostedGamePkg = reattachPkg;
                     lastUsageForegroundPkg = reattachPkg;
@@ -343,12 +353,12 @@ public class GameWatcherService extends Service {
             if (reasons == null || reasons.isEmpty()) {
                 return "exit=NONE";
             }
-            String watcherProc = getPackageName() + ":watcher";
+            String mainProc = getPackageName();
             ApplicationExitInfo match = null;
             for (ApplicationExitInfo info : reasons) {
                 if (info == null) continue;
                 String pn = info.getProcessName();
-                if (watcherProc.equals(pn) || (pn != null && pn.endsWith(":watcher"))) {
+                if (mainProc.equals(pn) || (pn != null && pn.endsWith(":watcher"))) {
                     match = info;
                     break;
                 }
@@ -613,7 +623,7 @@ public class GameWatcherService extends Service {
                 }
             }
             if (sidebarVisible) {
-                closeSidebar();
+                closeSidebarImmediate();
                 if (currentActiveGamePkg != null) {
                     openSidebar();
                 }
@@ -2106,6 +2116,8 @@ public class GameWatcherService extends Service {
             if (sessionToken != activeSessionToken.get()) {
                 return;
             }
+            // Free the heavy Capacitor/WebView (~120 MB) if MainActivity is already behind the game
+            MainActivity.releaseWebViewIfBackground();
             SharedPreferences p = prefs();
             String mode = p.getString(KEY_MODE, "balanced");
             float scale = p.getFloat(KEY_DOWNSCALE, 0.85f);
@@ -2857,11 +2869,34 @@ public class GameWatcherService extends Service {
                 case MotionEvent.ACTION_DOWN:
                     downX[0] = event.getRawX();
                     opened[0] = false;
+                    pillTab.animate().cancel();
+                    bar.animate().cancel();
+                    bar.animate().scaleY(1.18f).setDuration(90).start();
                     return true;
-                case MotionEvent.ACTION_MOVE:
-                    if (!opened[0] && (event.getRawX() - downX[0]) >= dp(28)) {
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = Math.max(0f, event.getRawX() - downX[0]);
+                    float clampedPull = Math.min(dp(16), dx * 0.55f);
+                    pillTab.setTranslationX(clampedPull);
+                    pillTab.setScaleX(1f + Math.min(0.45f, dx / dp(60)));
+                    if (!opened[0] && dx >= dp(28)) {
                         opened[0] = true;
+                        pillTab.setTranslationX(0f);
+                        pillTab.setScaleX(1f);
+                        bar.setScaleY(1f);
                         openSidebar();
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (!opened[0]) {
+                        pillTab.animate()
+                                .translationX(0f)
+                                .scaleX(1f)
+                                .setDuration(180)
+                                .setInterpolator(new OvershootInterpolator(1.4f))
+                                .start();
+                        bar.animate().scaleY(1f).setDuration(160).start();
                     }
                     return true;
                 default:
@@ -2893,6 +2928,7 @@ public class GameWatcherService extends Service {
             return;
         }
         sidebarVisible = true;
+        sidebarClosing = false;
 
         final boolean landscape = isLandscape();
         final int screenW = getResources().getDisplayMetrics().widthPixels;
@@ -3110,7 +3146,7 @@ public class GameWatcherService extends Service {
                 if (activePkg != null) {
                     runWorker(() -> activateGameMode(activePkg));
                 }
-                closeSidebar();
+                closeSidebarImmediate();
                 openSidebar();
             });
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -3189,7 +3225,7 @@ public class GameWatcherService extends Service {
                     applyDndStandalone(nextDnd);
                 }
             });
-            closeSidebar();
+            closeSidebarImmediate();
             openSidebar();
         });
 
@@ -3308,6 +3344,15 @@ public class GameWatcherService extends Service {
                     : "BG Services (Non-System) · RAM & Stop ▾");
             bgServicesContainer.setVisibility(bgServicesExpanded ? View.VISIBLE : View.GONE);
             if (bgServicesExpanded) {
+                bgServicesContainer.animate().cancel();
+                bgServicesContainer.setAlpha(0f);
+                bgServicesContainer.setTranslationY(-dp(8));
+                bgServicesContainer.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(210)
+                        .setInterpolator(new DecelerateInterpolator(2.0f))
+                        .start();
                 refreshSidebarBgServicesList();
             }
         });
@@ -3332,13 +3377,68 @@ public class GameWatcherService extends Service {
 
         scroll.addView(panel);
 
-        int panelWidth = Math.min(dp(286), Math.round(screenW * 0.82f));
+        final int panelWidth = Math.min(dp(286), Math.round(screenW * 0.82f));
         LinearLayout.LayoutParams panelLp = new LinearLayout.LayoutParams(
                 panelWidth,
                 WindowManager.LayoutParams.WRAP_CONTENT
         );
         panelLp.gravity = Gravity.CENTER_VERTICAL;
         root.addView(scroll, panelLp);
+
+        // Swipe-left gesture on header/telemetry card to smoothly slide sidebar closed
+        final float[] closeDownX = new float[1];
+        final float[] closeDownY = new float[1];
+        final boolean[] draggingClose = new boolean[1];
+        View.OnTouchListener swipeCloseListener = (v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    closeDownX[0] = event.getRawX();
+                    closeDownY[0] = event.getRawY();
+                    draggingClose[0] = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = event.getRawX() - closeDownX[0];
+                    float dy = Math.abs(event.getRawY() - closeDownY[0]);
+                    if (!draggingClose[0] && dx < -dp(8) && Math.abs(dx) > dy * 1.2f) {
+                        draggingClose[0] = true;
+                        scroll.animate().cancel();
+                    }
+                    if (draggingClose[0]) {
+                        float clamped = Math.max(-panelWidth, Math.min(0f, dx));
+                        scroll.setTranslationX(clamped);
+                        float frac = 1f - Math.abs(clamped) / Math.max(1f, panelWidth);
+                        root.setAlpha(Math.max(0.25f, frac));
+                        return true;
+                    }
+                    return false;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (draggingClose[0]) {
+                        draggingClose[0] = false;
+                        float dx = event.getRawX() - closeDownX[0];
+                        if (dx <= -dp(56)) {
+                            closeSidebar();
+                        } else {
+                            scroll.animate()
+                                    .translationX(0f)
+                                    .setDuration(200)
+                                    .setInterpolator(new DecelerateInterpolator(2.0f))
+                                    .start();
+                            root.animate()
+                                    .alpha(1f)
+                                    .setDuration(180)
+                                    .start();
+                        }
+                        return true;
+                    }
+                    return false;
+                default:
+                    return false;
+            }
+        };
+        headerRow.setOnTouchListener(swipeCloseListener);
+        metricsRow.setOnTouchListener(swipeCloseListener);
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -3351,27 +3451,191 @@ public class GameWatcherService extends Service {
         lp.gravity = Gravity.START | Gravity.TOP;
 
         try {
+            // Prepare initial off-screen state before attaching so entrance never flashes
+            root.setAlpha(0f);
+            scroll.setTranslationX(-panelWidth * 0.92f);
+            scroll.setPivotX(0f);
+            scroll.setScaleX(0.95f);
+            scroll.setScaleY(0.96f);
+
             windowManager.addView(root, lp);
             scrimAndSidebarRoot = root;
+            sidebarScrollView = scroll;
+
+            final DecelerateInterpolator decel = new DecelerateInterpolator(2.4f);
+            final OvershootInterpolator pop = new OvershootInterpolator(1.35f);
+
+            root.animate()
+                    .alpha(1f)
+                    .setDuration(210)
+                    .setInterpolator(decel)
+                    .start();
+
+            scroll.animate()
+                    .translationX(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(270)
+                    .setInterpolator(decel)
+                    .start();
+
+            // Staggered section reveal inside the sidebar
+            int childCount = panel.getChildCount();
+            for (int i = 0; i < childCount; i++) {
+                View child = panel.getChildAt(i);
+                if (child.getVisibility() == View.GONE) continue;
+                child.setAlpha(0f);
+                child.setTranslationX(-dp(14));
+                child.animate()
+                        .alpha(1f)
+                        .translationX(0f)
+                        .setStartDelay(Math.min(220L, 30L + i * 26L))
+                        .setDuration(230)
+                        .setInterpolator(decel)
+                        .start();
+            }
+
+            // Dial pop-in + smooth sweep from 0% to current CPU/GPU load
+            if (cpuDialView != null) {
+                cpuDialView.setScaleX(0.84f);
+                cpuDialView.setScaleY(0.84f);
+                cpuDialView.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setStartDelay(75L)
+                        .setDuration(280)
+                        .setInterpolator(pop)
+                        .start();
+                cpuDialView.animateFromZero(cpuPct, 85L);
+            }
+            if (gpuDialView != null) {
+                gpuDialView.setScaleX(0.84f);
+                gpuDialView.setScaleY(0.84f);
+                gpuDialView.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setStartDelay(130L)
+                        .setDuration(280)
+                        .setInterpolator(pop)
+                        .start();
+                gpuDialView.animateFromZero(gpuPct, 140L);
+            }
+            if (cpuTempValueView != null) {
+                cpuTempValueView.setScaleX(0.75f);
+                cpuTempValueView.setScaleY(0.75f);
+                cpuTempValueView.setAlpha(0f);
+                cpuTempValueView.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .alpha(1f)
+                        .setStartDelay(150L)
+                        .setDuration(240)
+                        .setInterpolator(pop)
+                        .start();
+            }
+            if (batTempValueView != null) {
+                batTempValueView.setScaleX(0.75f);
+                batTempValueView.setScaleY(0.75f);
+                batTempValueView.setAlpha(0f);
+                batTempValueView.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .alpha(1f)
+                        .setStartDelay(190L)
+                        .setDuration(240)
+                        .setInterpolator(pop)
+                        .start();
+            }
+
             startChoreographerFpsLoop();
         } catch (Exception ignored) {
             sidebarVisible = false;
+            sidebarScrollView = null;
         }
     }
 
-    private void closeSidebar() {
+    private void closeSidebarImmediate() {
         sidebarVisible = false;
+        sidebarClosing = false;
         choreographerActive = false;
         bgServicesExpanded = false;
         bgServicesContainer = null;
         ramGuardToggleView = null;
+        if (cpuDialView != null) cpuDialView.cancelAnimation();
+        if (gpuDialView != null) gpuDialView.cancelAnimation();
         if (scrimAndSidebarRoot != null && windowManager != null) {
+            scrimAndSidebarRoot.animate().cancel();
+            if (sidebarScrollView != null) {
+                sidebarScrollView.animate().cancel();
+            }
             try {
                 windowManager.removeView(scrimAndSidebarRoot);
             } catch (Exception ignored) {
             }
             scrimAndSidebarRoot = null;
         }
+        sidebarScrollView = null;
+    }
+
+    private void closeSidebar() {
+        if (!sidebarVisible && scrimAndSidebarRoot == null) {
+            return;
+        }
+        if (sidebarClosing) {
+            return;
+        }
+        sidebarVisible = false;
+        choreographerActive = false;
+        bgServicesExpanded = false;
+        bgServicesContainer = null;
+        ramGuardToggleView = null;
+        if (cpuDialView != null) cpuDialView.cancelAnimation();
+        if (gpuDialView != null) gpuDialView.cancelAnimation();
+
+        final View rootToRemove = scrimAndSidebarRoot;
+        final View scrollToSlide = sidebarScrollView;
+        if (rootToRemove == null || windowManager == null) {
+            scrimAndSidebarRoot = null;
+            sidebarScrollView = null;
+            return;
+        }
+        sidebarClosing = true;
+        final int slideOutX = scrollToSlide != null && scrollToSlide.getWidth() > 0
+                ? -scrollToSlide.getWidth()
+                : -dp(290);
+
+        if (scrollToSlide != null) {
+            scrollToSlide.animate().cancel();
+            scrollToSlide.animate()
+                    .translationX(slideOutX)
+                    .scaleX(0.96f)
+                    .scaleY(0.97f)
+                    .setDuration(180)
+                    .setInterpolator(new AccelerateInterpolator(1.6f))
+                    .start();
+        }
+        rootToRemove.animate().cancel();
+        rootToRemove.animate()
+                .alpha(0f)
+                .setDuration(185)
+                .setInterpolator(new AccelerateInterpolator(1.2f))
+                .setListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        sidebarClosing = false;
+                        try {
+                            if (windowManager != null) {
+                                windowManager.removeView(rootToRemove);
+                            }
+                        } catch (Exception ignored) {
+                        }
+                        if (scrimAndSidebarRoot == rootToRemove) {
+                            scrimAndSidebarRoot = null;
+                            sidebarScrollView = null;
+                        }
+                    }
+                })
+                .start();
     }
 
     private String formatRamGuardLabel(boolean enabled) {
@@ -3794,6 +4058,7 @@ public class GameWatcherService extends Service {
     private void removeAllOverlays() {
         capsuleGeneration.incrementAndGet();
         cancelCapsuleTasks();
+        closeSidebarImmediate();
         removeInGameControlsOnly();
         removeBoostCapsuleImmediate();
     }
@@ -4028,7 +4293,8 @@ public class GameWatcherService extends Service {
 
     private final class CircularDialView extends View {
         private final String label;
-        private int percent;
+        private int targetPercent;
+        private float animatedPercent;
         private final int arcColor;
         private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -4036,11 +4302,13 @@ public class GameWatcherService extends Service {
         private final Paint valuePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF oval = new RectF();
+        private ValueAnimator sweepAnimator;
 
         CircularDialView(Context context, String label, int percent, int arcColor) {
             super(context);
             this.label = label;
-            this.percent = Math.max(0, Math.min(100, percent));
+            this.targetPercent = Math.max(0, Math.min(100, percent));
+            this.animatedPercent = this.targetPercent;
             this.arcColor = arcColor;
 
             trackPaint.setStyle(Paint.Style.STROKE);
@@ -4090,21 +4358,61 @@ public class GameWatcherService extends Service {
                     tickPaint
             );
 
-            float sweep = 360f * (percent / 100f);
+            float sweep = 360f * (Math.max(0f, Math.min(100f, animatedPercent)) / 100f);
             canvas.drawArc(oval, -90f, sweep, false, arcPaint);
 
             float cx = w / 2f;
             float cy = h / 2f;
-            canvas.drawText(percent + "%", cx, cy + dp(1), valuePaint);
+            canvas.drawText(Math.round(animatedPercent) + "%", cx, cy + dp(1), valuePaint);
             canvas.drawText(label, cx, cy + dp(11), labelPaint);
+        }
+
+        void animateFromZero(int toPercent, long startDelayMs) {
+            int clamped = Math.max(0, Math.min(100, toPercent));
+            targetPercent = clamped;
+            animatedPercent = 0f;
+            cancelAnimation();
+            invalidate();
+            sweepAnimator = ValueAnimator.ofFloat(0f, clamped);
+            sweepAnimator.setStartDelay(startDelayMs);
+            sweepAnimator.setDuration(620L);
+            sweepAnimator.setInterpolator(new DecelerateInterpolator(2.4f));
+            sweepAnimator.addUpdateListener(anim -> {
+                animatedPercent = (Float) anim.getAnimatedValue();
+                invalidate();
+            });
+            sweepAnimator.start();
         }
 
         void setPercent(int nextPercent) {
             int clamped = Math.max(0, Math.min(100, nextPercent));
-            if (clamped != this.percent) {
-                this.percent = clamped;
-                invalidate();
+            if (clamped == targetPercent) {
+                return;
             }
+            float from = animatedPercent;
+            targetPercent = clamped;
+            cancelAnimation();
+            sweepAnimator = ValueAnimator.ofFloat(from, clamped);
+            sweepAnimator.setDuration(380L);
+            sweepAnimator.setInterpolator(new DecelerateInterpolator(2.0f));
+            sweepAnimator.addUpdateListener(anim -> {
+                animatedPercent = (Float) anim.getAnimatedValue();
+                invalidate();
+            });
+            sweepAnimator.start();
+        }
+
+        void cancelAnimation() {
+            if (sweepAnimator != null) {
+                sweepAnimator.cancel();
+                sweepAnimator = null;
+            }
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            cancelAnimation();
+            super.onDetachedFromWindow();
         }
     }
 

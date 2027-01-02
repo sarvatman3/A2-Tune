@@ -68,6 +68,9 @@ function preserveUserPrefs(prev: TunerSettings): Partial<TunerSettings> {
     clearRamOnBoost: prev.clearRamOnBoost,
     ramGuardEnabled: prev.ramGuardEnabled,
     blockNotificationsDnd: prev.blockNotificationsDnd,
+    forceGpuRendering: prev.forceGpuRendering,
+    disableHwOverlays: prev.disableHwOverlays,
+    disableRamExtension: prev.disableRamExtension,
     showFps: prev.showFps,
     showRam: prev.showRam,
     showCpuTemp: prev.showCpuTemp,
@@ -201,12 +204,44 @@ export default function App() {
               : getDefaultSettings(nativeMode).downscaleFactor;
           setMode(nativeMode);
           setSettings((prev) => ({
-            ...getDefaultSettings(nativeMode),
-            ...preserveUserPrefs(prev),
+            ...prev,
+            forceGpuRendering:
+              typeof status.forceGpuRendering === 'boolean'
+                ? status.forceGpuRendering
+                : prev.forceGpuRendering,
+            disableHwOverlays:
+              typeof status.disableHwOverlays === 'boolean'
+                ? status.disableHwOverlays
+                : prev.disableHwOverlays,
+            disableRamExtension:
+              typeof status.disableRamExtension === 'boolean'
+                ? status.disableRamExtension
+                : prev.disableRamExtension,
+            blockNotificationsDnd:
+              typeof status.blockNotificationsDnd === 'boolean'
+                ? status.blockNotificationsDnd
+                : prev.blockNotificationsDnd,
+            clearRamOnBoost:
+              typeof status.clearRamOnBoost === 'boolean'
+                ? status.clearRamOnBoost
+                : prev.clearRamOnBoost,
             ramGuardEnabled:
               typeof status.ramGuardEnabled === 'boolean'
                 ? status.ramGuardEnabled
                 : prev.ramGuardEnabled,
+            showFps: typeof status.showFps === 'boolean' ? status.showFps : prev.showFps,
+            showRam: typeof status.showRam === 'boolean' ? status.showRam : prev.showRam,
+            showCpuTemp:
+              typeof status.showCpuTemp === 'boolean' ? status.showCpuTemp : prev.showCpuTemp,
+            showBatteryTemp:
+              typeof status.showBatteryTemp === 'boolean'
+                ? status.showBatteryTemp
+                : prev.showBatteryTemp,
+            showBatteryStatus:
+              typeof status.showBatteryStatus === 'boolean'
+                ? status.showBatteryStatus
+                : prev.showBatteryStatus,
+            showClock: typeof status.showClock === 'boolean' ? status.showClock : prev.showClock,
             downscaleFactor: nextScale,
             refreshTarget: 60,
           }));
@@ -667,22 +702,48 @@ export default function App() {
   };
 
   const handleUpdateSettings = (patch: Partial<TunerSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch, refreshTarget: 60 }));
-    if (boosterActive && patch.blockNotificationsDnd !== undefined && isNativeAndroid()) {
-      void setDoNotDisturbViaShizuku(patch.blockNotificationsDnd);
-    }
+    nativeConfigHydratedRef.current = true;
+    const nextSettings: TunerSettings = { ...settings, ...patch, refreshTarget: 60 };
+    setSettings(nextSettings);
+    const updatedGames =
+      activeGame && patch.downscaleFactor !== undefined
+        ? games.map((g) =>
+            g.id === activeGame.id
+              ? {
+                  ...g,
+                  downscaleFactor: patch.downscaleFactor ?? g.downscaleFactor,
+                  targetFps: 60 as const,
+                }
+              : g,
+          )
+        : games;
     if (activeGame && patch.downscaleFactor !== undefined) {
-      setGames((prev) =>
-        prev.map((g) =>
-          g.id === activeGame.id
-            ? {
-                ...g,
-                downscaleFactor: patch.downscaleFactor ?? g.downscaleFactor,
-                targetFps: 60,
-              }
-            : g,
-        ),
-      );
+      setGames(updatedGames);
+    }
+    try {
+      const payload: PersistedState = {
+        mode,
+        activeGameId,
+        games: updatedGames,
+        bgApps,
+        settings: nextSettings,
+        presetsCleanedV2: true,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore quota errors
+    }
+    if (isNativeAndroid()) {
+      void syncNativeBoosterConfig({
+        libraryPackages: updatedGames.map((g) => g.packageName),
+        restrictedPackages,
+        protectedPackages,
+        mode,
+        settings: nextSettings,
+      });
+      if (boosterActive && patch.blockNotificationsDnd !== undefined) {
+        void setDoNotDisturbViaShizuku(patch.blockNotificationsDnd);
+      }
     }
   };
 
@@ -814,6 +875,7 @@ export default function App() {
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 lg:px-8 pt-6 pb-24 md:pt-10 md:pb-14">
+        <div key={activeTab} className="a2-tab-enter">
         {activeTab === 'booster' && (
           <BoosterView
             mode={mode}
@@ -889,12 +951,13 @@ export default function App() {
         )}
 
         {activeTab === 'research' && <ResearchView />}
+        </div>
       </main>
 
       {/* Quiet Footer */}
       <footer className="hidden md:block border-t border-white/[0.06] py-6">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 text-xs text-slate-500">
-          <span>A2 Tune v2.6 · Built for Redmi A2 (2 GB RAM · Helio G36 · Always max refresh)</span>
+          <span>A2 Tune v2.7 · Built for Redmi A2 (2 GB RAM · Helio G36 · Always max refresh)</span>
           <span>Optional DND notification toggle · No call blockers or floating app drawers</span>
         </div>
       </footer>

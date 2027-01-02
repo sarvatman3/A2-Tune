@@ -75,6 +75,7 @@ public final class WatcherConfigStore {
             obj.put(GameWatcherService.KEY_REFRESH_TARGET, prefs.getInt(GameWatcherService.KEY_REFRESH_TARGET, 45));
             obj.put(GameWatcherService.KEY_FORCE_GPU, prefs.getBoolean(GameWatcherService.KEY_FORCE_GPU, true));
             obj.put(GameWatcherService.KEY_DISABLE_HW_OVERLAYS, prefs.getBoolean(GameWatcherService.KEY_DISABLE_HW_OVERLAYS, false));
+            obj.put(GameWatcherService.KEY_DISABLE_RAM_EXTENSION, prefs.getBoolean(GameWatcherService.KEY_DISABLE_RAM_EXTENSION, true));
             obj.put(GameWatcherService.KEY_BLOCK_DND, prefs.getBoolean(GameWatcherService.KEY_BLOCK_DND, false));
             obj.put(GameWatcherService.KEY_CLEAR_RAM_ON_BOOST, prefs.getBoolean(GameWatcherService.KEY_CLEAR_RAM_ON_BOOST, true));
             obj.put(GameWatcherService.KEY_RAM_GUARD, prefs.getBoolean(GameWatcherService.KEY_RAM_GUARD, true));
@@ -130,6 +131,9 @@ public final class WatcherConfigStore {
             }
             if (obj.has(GameWatcherService.KEY_DISABLE_HW_OVERLAYS)) {
                 ed.putBoolean(GameWatcherService.KEY_DISABLE_HW_OVERLAYS, obj.getBoolean(GameWatcherService.KEY_DISABLE_HW_OVERLAYS));
+            }
+            if (obj.has(GameWatcherService.KEY_DISABLE_RAM_EXTENSION)) {
+                ed.putBoolean(GameWatcherService.KEY_DISABLE_RAM_EXTENSION, obj.getBoolean(GameWatcherService.KEY_DISABLE_RAM_EXTENSION));
             }
             if (obj.has(GameWatcherService.KEY_BLOCK_DND)) {
                 ed.putBoolean(GameWatcherService.KEY_BLOCK_DND, obj.getBoolean(GameWatcherService.KEY_BLOCK_DND));

@@ -51,19 +51,46 @@ interface VivoCircularDialProps {
   percent: number;
   color: string;
   size?: number;
+  animateIn?: boolean;
+  delayMs?: number;
 }
 
-function VivoCircularDial({ label, percent, color, size = 68 }: VivoCircularDialProps) {
+function VivoCircularDial({
+  label,
+  percent,
+  color,
+  size = 68,
+  animateIn = true,
+  delayMs = 0,
+}: VivoCircularDialProps) {
   const clamped = Math.max(0, Math.min(100, percent));
+  const [swept, setSwept] = useState(animateIn);
+
+  useEffect(() => {
+    if (!animateIn) {
+      setSwept(false);
+      return;
+    }
+    setSwept(false);
+    const timer = window.setTimeout(() => {
+      setSwept(true);
+    }, Math.max(20, delayMs));
+    return () => window.clearTimeout(timer);
+  }, [animateIn, delayMs]);
+
   const strokeWidth = 5.5;
   const radius = (size - strokeWidth) / 2;
   const innerRadius = radius - 6.5;
   const center = size / 2;
   const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - clamped / 100);
+  const visualPct = swept ? clamped : 0;
+  const dashOffset = circumference * (1 - visualPct / 100);
 
   return (
-    <div className="flex flex-col items-center justify-center">
+    <div
+      className={`flex flex-col items-center justify-center ${animateIn ? 'vivo-dial-pop' : ''}`}
+      style={animateIn ? { animationDelay: `${delayMs}ms` } : undefined}
+    >
       <div className="relative" style={{ width: size, height: size }}>
         <svg
           width={size}
@@ -103,7 +130,9 @@ function VivoCircularDial({ label, percent, color, size = 68 }: VivoCircularDial
             strokeDasharray={circumference}
             strokeDashoffset={dashOffset}
             style={{
-              transition: 'stroke-dashoffset 320ms cubic-bezier(0.16, 1, 0.3, 1), stroke 220ms ease',
+              transition: swept
+                ? 'stroke-dashoffset 620ms cubic-bezier(0.16, 1, 0.3, 1), stroke 220ms ease'
+                : 'none',
               filter: `drop-shadow(0 0 4px ${color}80)`,
             }}
           />
@@ -140,9 +169,16 @@ export function VivoGameOverlay({
   const telemetry = useDeviceTelemetry();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [openCycle, setOpenCycle] = useState(0);
   const [bgDrawerOpen, setBgDrawerOpen] = useState(false);
   const [dragOffset, setDragOffset] = useState<number | null>(null);
   const [bonusRamMb, setBonusRamMb] = useState(0);
+
+  useEffect(() => {
+    if (sidebarOpen) {
+      setOpenCycle((c) => c + 1);
+    }
+  }, [sidebarOpen]);
 
   const isLandscape = (game.orientation ?? 'landscape') === 'landscape';
   const sidebarWidth = isLandscape ? LANDSCAPE_SIDEBAR_WIDTH : PORTRAIT_SIDEBAR_WIDTH;
@@ -558,7 +594,7 @@ export function VivoGameOverlay({
         : 'translateX(-108%)';
 
   const bgAppsSection = (
-    <div className="rounded-xl bg-[#090C11]/90 border border-white/[0.08] p-2 space-y-1.5">
+    <div className="vivo-drawer-in rounded-xl bg-[#090C11]/90 border border-white/[0.08] p-2 space-y-1.5">
       <div className="flex items-center justify-between gap-2 px-1">
         <p className="text-[11px] font-semibold text-white">
           Background apps ({runningBgApps.length} running)
@@ -728,10 +764,13 @@ export function VivoGameOverlay({
         >
           <div className="flex items-center justify-center rounded-lg bg-white/[0.025] border border-white/[0.07] py-1.5">
             <VivoCircularDial
+              key={`cpu-${openCycle}`}
               label="CPU"
               percent={liveCpuPct}
               color={cpuDialColor}
               size={dialSize}
+              animateIn={sidebarOpen}
+              delayMs={85}
             />
           </div>
 
@@ -740,11 +779,15 @@ export function VivoGameOverlay({
             <div className="flex flex-col items-center justify-center gap-1.5 shrink-0">
               {showCpuTemp && (
                 <div
-                  className="flex h-[38px] w-[38px] flex-col items-center justify-center gap-[2px] rounded-full border text-center leading-none"
+                  key={`cputemp-${openCycle}`}
+                  className={`flex h-[38px] w-[38px] flex-col items-center justify-center gap-[2px] rounded-full border text-center leading-none ${
+                    sidebarOpen ? 'vivo-dial-pop' : ''
+                  }`}
                   style={{
                     borderColor: `${cpuDialColor}AA`,
                     backgroundColor: `${cpuDialColor}18`,
                     boxShadow: `0 0 8px ${cpuDialColor}26`,
+                    animationDelay: '150ms',
                   }}
                   aria-label={`CPU temperature ${cpuTempC} degrees Celsius`}
                 >
@@ -761,11 +804,15 @@ export function VivoGameOverlay({
               )}
               {showBatteryTemp && (
                 <div
-                  className="flex h-[38px] w-[38px] flex-col items-center justify-center gap-[2px] rounded-full border text-center leading-none"
+                  key={`battemp-${openCycle}`}
+                  className={`flex h-[38px] w-[38px] flex-col items-center justify-center gap-[2px] rounded-full border text-center leading-none ${
+                    sidebarOpen ? 'vivo-dial-pop' : ''
+                  }`}
                   style={{
                     borderColor: `${batTempColor}AA`,
                     backgroundColor: `${batTempColor}18`,
                     boxShadow: `0 0 8px ${batTempColor}26`,
+                    animationDelay: '190ms',
                   }}
                   aria-label={`Battery temperature ${batteryTempC} degrees Celsius`}
                 >
@@ -785,10 +832,13 @@ export function VivoGameOverlay({
 
           <div className="flex items-center justify-center rounded-lg bg-white/[0.025] border border-white/[0.07] py-1.5">
             <VivoCircularDial
+              key={`gpu-${openCycle}`}
               label="GPU"
               percent={liveGpuPct}
               color={gpuDialColor}
               size={dialSize}
+              animateIn={sidebarOpen}
+              delayMs={140}
             />
           </div>
         </div>
@@ -1028,6 +1078,25 @@ export function VivoGameOverlay({
         </div>
       )}
 
+      {/* Smooth Scrim Fade Behind Open Sidebar */}
+      <div
+        onClick={handleStageTap}
+        aria-hidden="true"
+        className={`fixed inset-0 z-40 bg-black/45 transition-opacity duration-200 ${
+          sidebarOpen || (dragOffset !== null && dragOffset > 0)
+            ? 'pointer-events-auto'
+            : 'pointer-events-none opacity-0'
+        }`}
+        style={{
+          opacity:
+            dragOffset !== null
+              ? Math.max(0, Math.min(1, dragOffset / sidebarWidth))
+              : sidebarOpen
+                ? 1
+                : 0,
+        }}
+      />
+
       {/* Orientation-Aware Vivo Curved Side-Hide Handle (Upper-left edge — avoids Free Fire joystick) */}
       {!sidebarOpen && (
         <div
@@ -1040,9 +1109,15 @@ export function VivoGameOverlay({
           className="fixed left-0 z-40 h-20 w-9 flex items-center justify-start touch-none cursor-ew-resize"
         >
           <div
-            className={`flex items-center justify-center rounded-r-full bg-[#121923]/82 backdrop-blur-md border-y border-r border-white/[0.22] shadow-[2px_0_14px_rgba(0,0,0,0.45)] transition-all duration-150 ${
+            className={`flex items-center justify-center rounded-r-full bg-[#121923]/82 backdrop-blur-md border-y border-r border-white/[0.22] shadow-[2px_0_14px_rgba(0,0,0,0.45)] transition-transform duration-150 ${
               isLandscape ? 'h-12 w-2.5' : 'h-16 w-2.5'
             }`}
+            style={{
+              transform:
+                dragOffset !== null
+                  ? `translateX(${Math.min(16, dragOffset * 0.35)}px) scaleX(${1 + Math.min(0.45, dragOffset / 90)})`
+                  : 'translateX(0) scaleX(1)',
+            }}
           >
             <span
               className="w-[3px] rounded-full transition-all"
@@ -1066,19 +1141,24 @@ export function VivoGameOverlay({
         onPointerCancel={handleSidebarPointerUp}
         style={{
           width: `${sidebarWidth}px`,
-          transform: drawerTranslate,
+          transform: `${drawerTranslate} scale(${sidebarOpen || (dragOffset ?? 0) > 24 ? 1 : 0.96})`,
           transition:
             dragOffset !== null
               ? 'none'
-              : 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1)',
+              : 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1)',
         }}
-        className={`fixed left-0 sm:left-2.5 top-1/2 -translate-y-1/2 z-50 overflow-y-auto max-h-[calc(100vh-1.5rem)] rounded-r-2xl sm:rounded-2xl bg-[#0D131B]/95 backdrop-blur-2xl border border-white/[0.14] shadow-[0_18px_48px_rgba(0,0,0,0.68)] touch-pan-y ${
+        className={`fixed left-0 sm:left-2.5 top-1/2 -translate-y-1/2 z-50 overflow-y-auto max-h-[calc(100vh-1.5rem)] origin-left rounded-r-2xl sm:rounded-2xl bg-[#0D131B]/95 backdrop-blur-2xl border border-white/[0.14] shadow-[0_18px_48px_rgba(0,0,0,0.68)] touch-pan-y ${
           isLandscape ? 'max-w-[92vw] p-3' : 'max-w-[85vw] p-3'
         }`}
       >
-        <div className="space-y-2.5">
+        <div key={openCycle} className="space-y-2.5">
           {/* Compact Vivo Header with Live Time & Battery % */}
-          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2">
+          <div
+            className={`flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2 ${
+              sidebarOpen ? 'vivo-section-in' : ''
+            }`}
+            style={{ animationDelay: '30ms' }}
+          >
             <div className="flex items-center gap-2 min-w-0">
               <div
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-black text-[#0B0D10]"
@@ -1135,16 +1215,34 @@ export function VivoGameOverlay({
 
           {/* Slim Single-Column Vivo Box Grid: Telemetry -> Performance Mode -> Quick Tools */}
           <div className="space-y-2">
-            {telemetryCard}
-            <div>
+            <div
+              className={sidebarOpen ? 'vivo-section-in' : ''}
+              style={{ animationDelay: '65ms' }}
+            >
+              {telemetryCard}
+            </div>
+            <div
+              className={sidebarOpen ? 'vivo-section-in' : ''}
+              style={{ animationDelay: '110ms' }}
+            >
               <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400 mb-1">
                 Performance mode
               </p>
               {modeTiles}
             </div>
-            {quickToolTiles}
+            <div
+              className={sidebarOpen ? 'vivo-section-in' : ''}
+              style={{ animationDelay: '150ms' }}
+            >
+              {quickToolTiles}
+            </div>
             {bgDrawerOpen && bgAppsSection}
-            <div className="border-t border-white/[0.08] pt-2">
+            <div
+              className={`border-t border-white/[0.08] pt-2 ${
+                sidebarOpen ? 'vivo-section-in' : ''
+              }`}
+              style={{ animationDelay: '185ms' }}
+            >
               <button
                 type="button"
                 onClick={onClose}

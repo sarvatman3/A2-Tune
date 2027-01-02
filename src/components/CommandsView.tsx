@@ -86,12 +86,12 @@ export function CommandsView({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'A2Tune_BugReport_v2.6.txt';
+      a.download = 'A2Tune_BugReport_v2.7.txt';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      setBugFileFeedback('Saved A2Tune_BugReport_v2.6.txt');
+      setBugFileFeedback('Saved A2Tune_BugReport_v2.7.txt');
       return;
     }
     const res = await exportBugReportFileNative();
@@ -395,17 +395,17 @@ export function CommandsView({
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
               <Shield className="w-4 h-4" />
-              <span>Shizuku Connection &amp; Android APK v2.6</span>
+              <span>Shizuku Connection &amp; Android APK v2.7</span>
             </div>
             <h2 className="mt-1 text-base font-semibold text-white">
               {nativeAndroid
-                ? 'On-Device Shizuku Bridge (v2.6)'
-                : 'Get the v2.6 APK on Your Phone (No PC Needed)'}
+                ? 'On-Device Shizuku Bridge (v2.7)'
+                : 'Get the v2.7 APK on Your Phone (No PC Needed)'}
             </h2>
             <p className="mt-1 text-xs text-slate-400 leading-relaxed">
               {nativeAndroid
                 ? 'Connect Shizuku once to grant overlay, Usage Stats, WRITE_SECURE_SETTINGS (for Monster Mode Don’t keep activities), and battery whitelist permanently. After setup, the lightweight watcher shares the Shizuku binder across processes, toggles Digital Wellbeing Focus Mode automatically, lets you view & force-close running non-system BG services in the sidebar, and records automatic bug reports if any issue happens.'
-                : 'The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK v2.6 workflow are already built into this project so you can compile the APK in the cloud directly from your phone.'}
+                : 'The Capacitor Android project, Java Shizuku plugin, and GitHub Actions APK v2.7 workflow are already built into this project so you can compile the APK in the cloud directly from your phone.'}
             </p>
           </div>
           {nativeAndroid && (
@@ -552,7 +552,7 @@ export function CommandsView({
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
               <AlertTriangle className="w-4 h-4" />
-              <span>Runtime Bug Report &amp; Paste-Ready Fix Prompt (v2.6)</span>
+              <span>Runtime Bug Report &amp; Paste-Ready Fix Prompt (v2.7)</span>
             </div>
             <h3 className="mt-1 text-base font-semibold text-white">
               {bugReports.length > 0
